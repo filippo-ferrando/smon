@@ -15,15 +15,6 @@ on:
       - "go.sum"
       - "Makefile"
       - ".forgejo/workflows/ci.yml"
-  pull_request:
-    paths:
-      - "cmd/**"
-      - "internal/**"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "Makefile"
-      - ".forgejo/workflows/ci.yml"
 
 permissions:
   contents: read
