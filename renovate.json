@@ -19,6 +19,11 @@
       "matchUpdateTypes": ["major"],
       "groupName": null,
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "pion/rtp/v2 v2.0.0 is an abandoned 2021 tag older than v1.x (and lacks H265): stay on v1",
+      "matchPackageNames": ["github.com/pion/rtp"],
+      "allowedVersions": "<2.0.0"
     }
   ]
 }
