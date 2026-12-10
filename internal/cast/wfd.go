@@ -303,6 +303,7 @@ func runWFD(c net.Conn, o wfdOpts, play func(wfdParams) (stop func(), done <-cha
 	if err != nil {
 		return err
 	}
+	logx.Event("cast", map[string]any{"state": "playing", "size": fmt.Sprintf("%dx%d@%d", p.W, p.H, p.FPS)})
 	defer stop()
 	if len(p.UIBC) > 0 { // some sinks open UIBC only when told again once playing
 		time.AfterFunc(1500*time.Millisecond, func() {

@@ -3,6 +3,7 @@ module smon
 go 1.27.4
 
 require (
+	fyne.io/systray v1.12.2
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gorilla/websocket v1.5.3
 	github.com/pion/interceptor v0.1.51

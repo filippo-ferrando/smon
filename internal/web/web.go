@@ -285,6 +285,9 @@ func (s *webServer) handleCA(w http.ResponseWriter, _ *http.Request) {
 func printURLs(scheme string, ips []string, port int, token string, opts Options) {
 	for i, ip := range ips {
 		url := fmt.Sprintf("%s://%s/?t=%s", scheme, net.JoinHostPort(ip, strconv.Itoa(port)), token)
+		if i == 0 {
+			logx.Event("ready", map[string]any{"url": url})
+		}
 		fmt.Printf("%s %s\n", logx.Bold(os.Stdout, "open"), logx.Accent(os.Stdout, url))
 		if i == 0 && opts.QR && logx.IsTerminal(os.Stdout) {
 			if q, err := renderQR(url); err == nil {
@@ -300,6 +303,40 @@ func printURLs(scheme string, ips []string, port int, token string, opts Options
 
 // viewerScope names viewer n in log lines.
 func viewerScope(n int) string { return fmt.Sprint("viewer ", n) }
+
+// viewerEvent tells a controlling program (smon-tray) about a viewer.
+func viewerEvent(id, state string, monitor int, device string) {
+	logx.Event("viewer", map[string]any{"id": id, "state": state, "monitor": monitor, "device": device})
+}
+
+// deviceName is a short name for the device a browser runs on, from its
+// User-Agent: "iPad", "Android: SM-X700", "Windows", ...
+func deviceName(ua string) string {
+	switch {
+	case strings.Contains(ua, "iPad"):
+		return "iPad"
+	case strings.Contains(ua, "iPhone"):
+		return "iPhone"
+	case strings.Contains(ua, "Android"):
+		// "... (Linux; Android 14; SM-X700 Build/...)" or "(Linux; Android 10; K)"
+		_, rest, _ := strings.Cut(ua, "Android")
+		if f := strings.Split(strings.SplitN(rest, ")", 2)[0], ";"); len(f) >= 2 {
+			if m := strings.TrimSpace(strings.Split(f[1], " Build")[0]); m != "" && m != "K" {
+				return "Android: " + m
+			}
+		}
+		return "Android"
+	case strings.Contains(ua, "CrOS"):
+		return "Chromebook"
+	case strings.Contains(ua, "Macintosh"):
+		return "Mac" // iPads ask for desktop pages as a Mac too
+	case strings.Contains(ua, "Windows"):
+		return "Windows"
+	case strings.Contains(ua, "Linux"):
+		return "Linux"
+	}
+	return "browser"
+}
 
 func (s *webServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 	logx.Debugf("viewer", "page opened from %s (%s)", clientIP(r), r.UserAgent())
@@ -331,8 +368,9 @@ func (s *webServer) handleOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	cid := r.URL.Query().Get("c")
 	hooks := m.peer
-	hooks.join = func() { s.alloc.join(n, cid) }
-	hooks.leave = func() { s.alloc.leave(n, cid) }
+	device := deviceName(r.UserAgent())
+	hooks.join = func() { s.alloc.join(n, cid); viewerEvent(cid, "connected", n, device) }
+	hooks.leave = func() { s.alloc.leave(n, cid); viewerEvent(cid, "disconnected", n, device) }
 	hooks.orient = func(o orientMsg) { s.orient(n, cid, o) }
 	answer, err := answerOffer(s.newPC, m.tracks(s.audio), offer, m.input, hooks)
 	if err != nil {
@@ -358,6 +396,8 @@ func (s *webServer) handleWS(w http.ResponseWriter, r *http.Request) {
 	m := s.monitor(1) // USB serves one monitor
 	cid := "ws-" + strconv.Itoa(owner)
 	s.alloc.join(1, cid)
+	viewerEvent(cid, "connected", 1, deviceName(r.UserAgent()))
+	defer viewerEvent(cid, "disconnected", 1, deviceName(r.UserAgent()))
 	defer s.alloc.leave(1, cid)
 	sub := m.hub.subscribe()
 	defer m.hub.unsubscribe(sub)

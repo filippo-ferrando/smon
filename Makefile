@@ -12,6 +12,7 @@ all: check build
 
 build:
 	go build -o $(BIN) ./cmd/smon
+	go build -o bin/smon-tray ./cmd/smon-tray
 
 run: build
 	./$(BIN) $(ARGS)

@@ -129,18 +129,21 @@ func Errorf(scope, format string, args ...any) { Logf(Error, scope, format, args
 
 // Fatal prints err as an error and exits with status 1.
 func Fatal(err error) {
+	Event("error", map[string]any{"msg": err.Error()})
 	Errorf("", "%v", err)
 	os.Exit(1)
 }
 
 // Fatalf prints the message as an error and exits with status 1.
 func Fatalf(format string, args ...any) {
+	Event("error", map[string]any{"msg": fmt.Sprintf(format, args...)})
 	Errorf("", format, args...)
 	os.Exit(1)
 }
 
 // Usagef prints a command-line mistake as an error and exits with status 2.
 func Usagef(format string, args ...any) {
+	Event("error", map[string]any{"msg": fmt.Sprintf(format, args...)})
 	Errorf("", format, args...)
 	os.Exit(2)
 }

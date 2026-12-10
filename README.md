@@ -180,6 +180,18 @@ smon web -w 2560 -h 1600 -fps 60 -pos left
 
 All commands, environment variables and files are in the [Usage guide](docs/usage.md).
 
+### Tray
+
+`smon-tray` runs smon from the system tray, no terminal needed (umbriel with Noctalia, KDE,
+Hyprland or Sway with a bar that has a tray, GNOME with the AppIndicator extension):
+
+- **Share to a browser** or **over USB**, or **Cast to** any receiver `smon list` finds.
+- When the monitor is ready, a notification shows the URL and its QR code (**Copy URL**,
+  **Show QR code**); **Watching** lists the devices connected.
+- **Settings** (mode, monitors, size, frame rate, scale, position, codec, input, sound, HTTPS,
+  the Android sink fix) apply at once; anything left on *Automatic* is smon's own choice.
+- **Run diagnostics** (`smon doctor`), **Show log**, **Start at login**.
+
 ## Documentation
 
 | Guide | Contents |

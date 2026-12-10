@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=smon
+GenericName=Second monitor
+Comment=Use a tablet, phone or TV as a second monitor, from the system tray
+Exec=smon-tray
+Icon=video-display
+Categories=Utility;
+Keywords=monitor;display;screen;tablet;miracast;cast;

@@ -117,7 +117,9 @@ func main() {
 	case "usb":
 		err = web.ServeUSB(d, o.addr, o.kbps, opts)
 	default:
+		logx.Event("cast", map[string]any{"target": o.target, "state": "starting"})
 		err = cast.Cast(d, o.target, o.kbps, o.addr, snd, cast.Options{AOSP: o.aosp, Touch: tch, Keyboard: kbd})
+		logx.Event("cast", map[string]any{"target": o.target, "state": "stopped"})
 	}
 	shutdown() // waits for a Ctrl-C's teardown, if one is running
 	if signaled.Load() {

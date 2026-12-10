@@ -128,6 +128,14 @@ func checkDesktop(r *report, o options) {
 			r.add(g, "ScreenCast portal", "ok", "", "")
 		}
 	}
+	if bus, err := dbus.SessionBus(); err == nil {
+		var tray bool
+		if bus.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, "org.kde.StatusNotifierWatcher").Store(&tray) == nil && tray {
+			r.add(g, "system tray", "ok", "smon-tray can run", "")
+		} else {
+			r.add(g, "system tray", "warn", "no StatusNotifierWatcher: smon-tray has nowhere to show", "on GNOME install the AppIndicator extension; elsewhere a bar with a tray (waybar, Noctalia, ...)")
+		}
+	}
 	if _, err := os.Stat(filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "pipewire-0")); err != nil {
 		r.add(g, "PipeWire", "fail", "not running", "start pipewire (systemctl --user start pipewire)")
 	} else {

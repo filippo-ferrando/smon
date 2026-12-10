@@ -45,3 +45,17 @@ func TestFitViewer(t *testing.T) {
 		t.Errorf("parseOrient with size: %+v", o)
 	}
 }
+
+func TestDeviceName(t *testing.T) {
+	for ua, want := range map[string]string{
+		"Mozilla/5.0 (Linux; Android 14; SM-X700 Build/UP1A.231005.007) AppleWebKit/537.36": "Android: SM-X700",
+		"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/120 Mobile":           "Android",
+		"Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)":                                     "iPad",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64)":                                         "Windows",
+		"curl/8": "browser",
+	} {
+		if got := deviceName(ua); got != want {
+			t.Errorf("deviceName(%q) = %q, want %q", ua, got, want)
+		}
+	}
+}

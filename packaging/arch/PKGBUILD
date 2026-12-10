@@ -43,6 +43,7 @@ optdepends=(
   'wlr-randr: the labwc backend'
   'xorg-xrandr: the X11 backend'
   'xorg-xinput: touch input on X11'
+  'wl-clipboard: smon-tray Copy viewer URL (xclip on X11)'
 )
 source=("smon::git+${SMON_REPO:-https://git.fferrando.cc/rdfilippo/smon.git}"
         '60-smon-uinput.rules')
@@ -70,6 +71,7 @@ build() {
   export CGO_LDFLAGS="$LDFLAGS"
   export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
   go build -ldflags "-linkmode=external" -o smon ./cmd/smon
+  go build -o smon-tray ./cmd/smon-tray
 }
 
 check() {
@@ -82,6 +84,8 @@ check() {
 package() {
   cd smon
   install -Dm755 smon "$pkgdir/usr/bin/smon"
+  install -Dm755 smon-tray "$pkgdir/usr/bin/smon-tray"
+  install -Dm644 packaging/smon-tray.desktop "$pkgdir/usr/share/applications/smon-tray.desktop"
   install -Dm644 "$srcdir/60-smon-uinput.rules" "$pkgdir/usr/lib/udev/rules.d/60-smon-uinput.rules"
   install -Dm644 README.md "$pkgdir/usr/share/doc/smon/README.md"
   install -Dm644 docs/*.md -t "$pkgdir/usr/share/doc/smon/docs/"
