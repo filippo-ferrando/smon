@@ -2,6 +2,43 @@
 
 Built from commit subjects by `scripts/changelog.sh`.
 
+## v0.1.5 (2026-12-10)
+
+### Features
+
+- smon-tray system tray app (19a4e83)
+- X11 backend, mirror and experimental extend (1b809a9)
+- touch and keyboard from Miracast TVs (UIBC) (8425a1f)
+- -aosp fix for Android-based Miracast sinks (4a1e8f1)
+- smon doctor, smarter smon list, automatic settings (91ffe70)
+- Miracast sink compatibility fixes (b66dd45)
+- SRT/RTSP/RTMP, Samsung, adb, DLNA, Google Cast and Roku targets (a0c7332)
+- added labwc (2095173)
+- improved logging (6d87b39)
+
+### Fixes
+
+- remove from renovate github bounded action (68a18fc)
+- update all non-major dependencies (fff88f5)
+- overlapping stuff (3131cd9)
+
+### Other changes
+
+- keep github.com/pion/rtp on v1 (7bfe0ac)
+- go mod tidy (f7ff337)
+- migrate config renovate.json (b03ab45)
+- ci only on main branch (8eb586a)
+- update renovate config (9b38714)
+- update runner (3bd1c4b)
+- ci jobs only need to run if actual code is changed (45c0ec9)
+- updated readme (ba5d916)
+
+### Uncategorized
+
+- gofumpt and staticcheck fixes (2137f60)
+- Add renovate.json (8af5625)
+- improved readme (df68fe9)
+
 ## v0.1.0 (2026-11-17)
 
 ### Features
