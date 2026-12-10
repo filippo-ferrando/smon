@@ -32,6 +32,11 @@ func readRTSP(r *textproto.Reader) (*rtspMsg, error) {
 		return nil, err
 	}
 	m := &rtspMsg{first: first, hdr: hdr}
+	for _, l := range hdr.Values("Content-Length") { // Samsung sends it twice; fine if they agree
+		if l != hdr.Get("Content-Length") {
+			return nil, fmt.Errorf("conflicting rtsp Content-Length: %q", hdr.Values("Content-Length"))
+		}
+	}
 	if n, _ := strconv.Atoi(hdr.Get("Content-Length")); n > 0 {
 		if n > 64<<10 {
 			return nil, fmt.Errorf("rtsp body too large: %d", n)

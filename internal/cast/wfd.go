@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"smon/internal/logx"
@@ -22,6 +23,64 @@ type wfdParams struct {
 	W, H, FPS int
 	Audio     bool // AAC 48kHz stereo
 	Port      int  // sink RTP port
+	RTCP      int  // sink RTCP port, 0 if none
+}
+
+// wfdOpts is what the source asks for: the wanted size, and its quirks.
+type wfdOpts struct {
+	W, H, FPS   int  // the size smon would like to send
+	Audio       bool // offer AAC
+	NoKeepalive bool // never send M16 (Microsoft adapters answer it with TEARDOWN)
+}
+
+// wfdMode is one entry of the WFD CEA or VESA resolution tables.
+type wfdMode struct {
+	W, H, FPS int
+	vesa      bool  // VESA table, else CEA
+	bit       uint  // index in its table
+	level     uint8 // lowest H.264 level bit that carries it
+}
+
+var (
+	mode480p60  = wfdMode{640, 480, 60, false, 0, 0x01}
+	mode720p30  = wfdMode{1280, 720, 30, false, 5, 0x01}  // 3.1, mandatory for every sink
+	mode720p60  = wfdMode{1280, 720, 60, false, 6, 0x02}  // 3.2
+	mode1080p30 = wfdMode{1920, 1080, 30, false, 7, 0x04} // 4
+	mode1080p60 = wfdMode{1920, 1080, 60, false, 8, 0x10} // 4.2
+	mode1200p30 = wfdMode{1920, 1200, 30, true, 28, 0x20} // 5
+	mode1200p60 = wfdMode{1920, 1200, 60, true, 29, 0x20} // 5
+)
+
+// native is the wfd_video_formats native-resolution byte for the mode.
+func (m wfdMode) native() uint8 {
+	if m.vesa {
+		return uint8(m.bit<<3 | 1)
+	}
+	return uint8(m.bit << 3)
+}
+
+// preferred lists the modes to try for a wanted size, best first; the
+// sink's support filters it.
+func preferred(w, h, fps int) []wfdMode {
+	sixty := fps > 30
+	pair := func(p30, p60 wfdMode) []wfdMode {
+		if sixty {
+			return []wfdMode{p60, p30}
+		}
+		return []wfdMode{p30, p60}
+	}
+	switch {
+	case w >= 1920 && h > 1080:
+		return append(append(pair(mode1200p30, mode1200p60), pair(mode1080p30, mode1080p60)...), pair(mode720p30, mode720p60)...)
+	case h <= 480:
+		return []wfdMode{mode480p60, mode720p30}
+	case h <= 720:
+		return append(pair(mode720p30, mode720p60), mode480p60)
+	case sixty:
+		return []wfdMode{mode1080p60, mode1080p30, mode720p60, mode720p30}
+	default:
+		return []wfdMode{mode1080p30, mode720p30, mode1080p60, mode720p60}
+	}
 }
 
 // wfdConn multiplexes our requests (matched by CSeq) and the sink's requests.
@@ -124,14 +183,15 @@ func (w *wfdConn) nextReq(method string) (*rtspMsg, error) {
 	}
 }
 
-// parseSinkCaps picks the stream format from the sink's M3 answer.
-func parseSinkCaps(body string) (wfdParams, string, error) {
-	p := wfdParams{W: 1280, H: 720, FPS: 30}
+// parseSinkCaps picks the stream format from the sink's M3 answer, as close
+// to the wanted size as the sink allows. It returns the M4 wfd_video_formats.
+func parseSinkCaps(body string, want wfdOpts) (wfdParams, string, error) {
+	var p wfdParams
 	vals := map[string]string{}
 	for l := range strings.SplitSeq(body, "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(l), ":")
 		if ok {
-			vals[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			vals[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
 		}
 	}
 	// wfd_client_rtp_ports: RTP/AVP/UDP;unicast 19000 0 mode=play
@@ -142,6 +202,9 @@ func parseSinkCaps(body string) (wfdParams, string, error) {
 	p.Port, _ = strconv.Atoi(f[1])
 	if p.Port <= 0 {
 		return p, "", fmt.Errorf("bad rtp port %q", f[1])
+	}
+	if len(f) >= 3 {
+		p.RTCP, _ = strconv.Atoi(f[2])
 	}
 
 	// wfd_video_formats: <native> <pref> <profile> <level> <cea> <vesa> <hh> <latency> <minslice> <slice> <frc> <maxh> <maxv>[, <profile> ...]
@@ -169,11 +232,37 @@ func parseSinkCaps(body string) (wfdParams, string, error) {
 		return p, "", fmt.Errorf("sink does not support H.264 constrained baseline: %q", v)
 	}
 	cea, _ := strconv.ParseUint(best[2], 16, 32)
-	res := uint32(1 << 5) // 1280x720p30, mandatory for every sink
-	if cea&(1<<7) != 0 && bestLevel >= 0x04 {
-		res, p.W, p.H = 1<<7, 1920, 1080 // 1920x1080p30 needs level 4
+	vesa, _ := strconv.ParseUint(best[3], 16, 32)
+	maxW, maxH := 1<<16, 1<<16
+	if n, err := strconv.ParseUint(best[9], 16, 16); err == nil && n > 0 {
+		maxW = int(n)
 	}
-	video := fmt.Sprintf("00 00 01 %02X %08X 00000000 00000000 %s %s 0000 00 none none", bestLevel, res, best[5], best[6])
+	if n, err := strconv.ParseUint(best[10], 16, 16); err == nil && n > 0 {
+		maxH = int(n)
+	}
+	modes := preferred(want.W, want.H, want.FPS)
+	m, found := modes[0], false
+	for _, c := range append(modes, mode720p30) {
+		mask := cea
+		if c.vesa {
+			mask = vesa
+		}
+		if mask&(1<<c.bit) != 0 && c.W <= maxW && c.H <= maxH && uint64(c.level) <= bestLevel {
+			m, found = c, true
+			break
+		}
+	}
+	if !found { // most sinks take it anyway, as with Windows
+		logx.Warnf("miracast", "the sink lists none of smon's modes; sending %dx%d@%d anyway", m.W, m.H, m.FPS)
+	}
+	p.W, p.H, p.FPS = m.W, m.H, m.FPS
+	var ceaBits, vesaBits uint32
+	if m.vesa {
+		vesaBits = 1 << m.bit
+	} else {
+		ceaBits = 1 << m.bit
+	}
+	video := fmt.Sprintf("%02X 00 01 %02X %08X %08X 00000000 %s %s 0000 00 none none", m.native(), m.level, ceaBits, vesaBits, best[5], best[6])
 
 	// wfd_audio_codecs: LPCM 00000003 00, AAC 00000001 00
 	for a := range strings.SplitSeq(vals["wfd_audio_codecs"], ",") {
@@ -193,13 +282,13 @@ const wfdURL = "rtsp://localhost/wfd1.0"
 const wfdSession = "6B8B4567"
 
 // runWFD drives one sink connection until teardown. play starts the stream
-// and returns a func that stops it. AAC is offered only if sendAudio.
-func runWFD(c net.Conn, sendAudio bool, play func(wfdParams) (stop func(), done <-chan error, err error)) error {
+// and returns a func that stops it.
+func runWFD(c net.Conn, o wfdOpts, play func(wfdParams) (stop func(), done <-chan error, err error)) error {
 	w := &wfdConn{c: c, pending: map[string]chan *rtspMsg{}, reqs: make(chan *rtspMsg, 8), closed: make(chan struct{})}
 	defer c.Close()
 	go w.readLoop()
 
-	p, err := w.negotiate(sendAudio)
+	p, err := w.negotiate(o)
 	if err != nil {
 		return err
 	}
@@ -209,12 +298,12 @@ func runWFD(c net.Conn, sendAudio bool, play func(wfdParams) (stop func(), done 
 		return err
 	}
 	defer stop()
-	return w.serve(done)
+	return w.serve(done, !o.NoKeepalive)
 }
 
 // negotiate runs the WFD capability exchange (M1 to M7) and returns the
 // stream format both sides agreed on.
-func (w *wfdConn) negotiate(sendAudio bool) (wfdParams, error) {
+func (w *wfdConn) negotiate(o wfdOpts) (wfdParams, error) {
 	// M1 + M2: capability handshake.
 	if _, err := w.request("OPTIONS", "*", "Require: org.wfa.wfd1.0\r\n", ""); err != nil {
 		return wfdParams{}, fmt.Errorf("M1: %w", err)
@@ -228,19 +317,19 @@ func (w *wfdConn) negotiate(sendAudio bool) (wfdParams, error) {
 	}
 
 	// M3: ask what the sink can do.
-	m3, err := w.request("GET_PARAMETER", wfdURL, "",
-		"wfd_client_rtp_ports\r\nwfd_audio_codecs\r\nwfd_video_formats\r\n")
+	ask := "wfd_content_protection\r\nwfd_client_rtp_ports\r\nwfd_audio_codecs\r\nwfd_video_formats\r\n"
+	m3, err := w.request("GET_PARAMETER", wfdURL, "", ask)
 	if err != nil {
 		return wfdParams{}, fmt.Errorf("M3: %w", err)
 	}
-	p, video, err := parseSinkCaps(m3.body)
+	p, video, err := parseSinkCaps(m3.body, o)
 	if err != nil {
 		return wfdParams{}, fmt.Errorf("M3: %w", err)
 	}
-	if !p.Audio && sendAudio {
+	if !p.Audio && o.Audio {
 		logx.Warnf("miracast", "the sink takes no AAC audio; video only")
 	}
-	p.Audio = p.Audio && sendAudio
+	p.Audio = p.Audio && o.Audio
 	audio := "none"
 	if p.Audio {
 		audio = "AAC 00000001 00"
@@ -248,8 +337,8 @@ func (w *wfdConn) negotiate(sendAudio bool) (wfdParams, error) {
 
 	// M4: tell it what we will send. M5: ask it to SETUP.
 	local := w.c.LocalAddr().(*net.TCPAddr)
-	m4 := fmt.Sprintf("wfd_video_formats: %s\r\nwfd_audio_codecs: %s\r\nwfd_presentation_URL: rtsp://%s/wfd1.0/streamid=0 none\r\nwfd_client_rtp_ports: RTP/AVP/UDP;unicast %d 0 mode=play\r\n",
-		video, audio, local, p.Port)
+	m4 := fmt.Sprintf("wfd_content_protection: none\r\nwfd_video_formats: %s\r\nwfd_audio_codecs: %s\r\nwfd_presentation_URL: rtsp://%s/wfd1.0/streamid=0 none\r\nwfd_client_rtp_ports: RTP/AVP/UDP;unicast %d %d mode=play\r\n",
+		video, audio, local, p.Port, p.RTCP)
 	if _, err := w.request("SET_PARAMETER", wfdURL, "", m4); err != nil {
 		return wfdParams{}, fmt.Errorf("M4: %w", err)
 	}
@@ -262,7 +351,11 @@ func (w *wfdConn) negotiate(sendAudio bool) (wfdParams, error) {
 	if err != nil {
 		return wfdParams{}, fmt.Errorf("M6: %w", err)
 	}
-	if err := w.reply(m6, fmt.Sprintf("Session: %s;timeout=30\r\nTransport: RTP/AVP/UDP;unicast;client_port=%d;server_port=%d\r\n", wfdSession, p.Port, p.Port)); err != nil {
+	if port := setupPort(m6.hdr.Get("Transport")); port > 0 {
+		p.Port = port // the sink may pick another port than it listed in M3
+	}
+	src := sourcePort(p)
+	if err := w.reply(m6, fmt.Sprintf("Session: %s;timeout=30\r\nTransport: RTP/AVP/UDP;unicast;client_port=%d;server_port=%d-%d\r\n", wfdSession, p.Port, src, src+1)); err != nil {
 		return wfdParams{}, fmt.Errorf("M6: %w", err)
 	}
 	m7, err := w.nextReq("PLAY")
@@ -275,14 +368,46 @@ func (w *wfdConn) negotiate(sendAudio bool) (wfdParams, error) {
 	return p, nil
 }
 
+// setupPort is the RTP port in a SETUP Transport header
+// (client_port=19000 or client_port=19000-19001), or 0.
+func setupPort(transport string) int {
+	for f := range strings.SplitSeq(transport, ";") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(f), "client_port="); ok {
+			n, _ := strconv.Atoi(strings.Split(v, "-")[0])
+			return n
+		}
+	}
+	return 0
+}
+
+// sourcePort is the even UDP port smon sends RTP from, clear of the sink's.
+func sourcePort(p wfdParams) int {
+	src := 19002
+	for src == p.Port || src == p.RTCP || src+1 == p.Port || src+1 == p.RTCP {
+		src += 2
+	}
+	return src
+}
+
+// Keepalive (M16) timing: the first comes early because LG sinks drop the
+// connection about 40 s after PLAY; then every 25 s inside the 30 s timeout.
+var (
+	keepFirst = 20 * time.Second
+	keepEvery = 25 * time.Second
+)
+
 // serve keeps a playing session alive until the sink tears it down, the
 // connection drops, or the stream stops (done).
 //
-// M16 keepalive every 25s (sink timeout is 30s); it answers everything the
+// It sends M16 keepalives if keepalive is set, and answers everything the
 // sink sends, including wfd_idr_request (the encoder GOP covers IDR).
-func (w *wfdConn) serve(done <-chan error) error {
-	keep := time.NewTicker(25 * time.Second)
+func (w *wfdConn) serve(done <-chan error, keepalive bool) error {
+	keep := time.NewTimer(keepFirst)
 	defer keep.Stop()
+	if !keepalive {
+		keep.Stop()
+	}
+	var refused atomic.Bool
 	for {
 		select {
 		case m := <-w.reqs:
@@ -292,8 +417,18 @@ func (w *wfdConn) serve(done <-chan error) error {
 				return nil
 			}
 		case <-keep.C:
+			if refused.Load() {
+				continue
+			}
+			keep.Reset(keepEvery)
 			go func() {
-				if _, err := w.request("GET_PARAMETER", wfdURL, "Session: "+wfdSession+"\r\n", ""); err != nil {
+				m, err := w.request("GET_PARAMETER", wfdURL, "Session: "+wfdSession+"\r\n", "")
+				switch {
+				case err == nil:
+				case m != nil: // answered, but not 200 (LG): it needs no keepalive
+					logx.Infof("miracast", "the sink refuses keepalives; streaming without them")
+					refused.Store(true)
+				default:
 					logx.Warnf("miracast", "keepalive: %v", err)
 					_ = w.c.Close()
 				}

@@ -109,7 +109,12 @@ smon cast miracast:<name|mac>
 smon drives Wi-Fi Direct through NetworkManager, so you need a Wi-Fi card that exposes a
 `wifi-p2p` device, and `dnsmasq` for the case where smon becomes the group owner.
 
-- smon negotiates 1920x1080p30 when the sink supports it, otherwise 1280x720p30.
+- smon picks the sink's mode closest to the monitor (720p, 1080p and 1920x1200, at 30 or 60
+  fps, within the sink's H.264 level), and in extend mode resizes the monitor to it, so frames go
+  out 1:1 without scaling.
+- Sinks that wait for the source to call (Samsung 2024+, some LG) are dialled after 4 s.
+- With firewalld, the Wi-Fi Direct link is put in the `trusted` zone while it lasts; with ufw,
+  run `sudo ufw allow 7236/tcp`.
 - Miracast is H.264 only: `-codec` must stay `h264`.
 - Audio is AAC inside the MPEG-TS, sent when the sink advertises AAC and audio is on.
 - The sink connects back to smon on **TCP 7236**. Open it in your firewall.

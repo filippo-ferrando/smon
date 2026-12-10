@@ -26,7 +26,7 @@ func TestWFDHandshake(t *testing.T) {
 			res <- err
 			return
 		}
-		res <- runWFD(c, true, func(p wfdParams) (func(), <-chan error, error) {
+		res <- runWFD(c, wfdOpts{W: 1920, H: 1080, FPS: 30, Audio: true}, func(p wfdParams) (func(), <-chan error, error) {
 			got = p
 			return func() { stopped = true }, make(chan error), nil
 		})
@@ -68,7 +68,8 @@ func TestWFDHandshake(t *testing.T) {
 		"wfd_video_formats: 40 00 02 10 0001FFFF 1FFFFFFF 00000FFF 00 0000 0000 11 none none, 01 08 0001FFFF 1FFFFFFF 00000FFF 00 0000 0000 11 none none\r\n"+
 		"wfd_client_rtp_ports: RTP/AVP/UDP;unicast 19000 0 mode=play\r\n")
 	m4 := expect("SET_PARAMETER")
-	if !strings.Contains(m4.body, "wfd_video_formats: 00 00 01 08 00000080") || !strings.Contains(m4.body, "AAC 00000001 00") {
+	if !strings.Contains(m4.body, "wfd_video_formats: 38 00 01 04 00000080 00000000") || !strings.Contains(m4.body, "AAC 00000001 00") ||
+		!strings.Contains(m4.body, "wfd_content_protection: none") {
 		t.Fatalf("bad M4 body: %q", m4.body)
 	}
 	ok(m4, "")
@@ -89,7 +90,63 @@ func TestWFDHandshake(t *testing.T) {
 	if err := <-res; err != nil {
 		t.Fatal(err)
 	}
-	if got != (wfdParams{W: 1920, H: 1080, FPS: 30, Audio: true, Port: 19000}) || !stopped {
+	if got.W != 1920 || got.H != 1080 || got.FPS != 30 || !got.Audio || got.Port != 19000 || !stopped {
 		t.Fatalf("params %+v stopped=%v", got, stopped)
+	}
+}
+
+// The mode follows the wanted size within what the sink lists.
+func TestParseSinkCaps(t *testing.T) {
+	caps := func(level, cea, vesa, maxh, maxv string) string {
+		return "wfd_client_rtp_ports: RTP/AVP/UDP;unicast 19000 19001 mode=play\r\n" +
+			"wfd_video_formats: 00 00 01 " + level + " " + cea + " " + vesa + " 00000000 00 0000 0000 00 " + maxh + " " + maxv + "\r\n"
+	}
+	for _, tc := range []struct {
+		name, body string
+		want       wfdOpts
+		w, h, fps  int
+		video      string
+	}{
+		{"1080p30", caps("10", "000001FF", "00000000", "none", "none"), wfdOpts{W: 1920, H: 1080, FPS: 30}, 1920, 1080, 30, "38 00 01 04 00000080 00000000"},
+		{"1080p60", caps("10", "000001FF", "00000000", "none", "none"), wfdOpts{W: 1920, H: 1080, FPS: 60}, 1920, 1080, 60, "40 00 01 10 00000100 00000000"},
+		{"level too low for 1080p", caps("02", "000001FF", "00000000", "none", "none"), wfdOpts{W: 1920, H: 1080, FPS: 30}, 1280, 720, 30, "28 00 01 01 00000020"},
+		{"1200p over VESA", caps("20", "000001FF", "30000000", "none", "none"), wfdOpts{W: 1920, H: 1200, FPS: 30}, 1920, 1200, 30, "E1 00 01 20 00000000 10000000"},
+		{"max-vres caps it", caps("20", "000001FF", "30000000", "0780", "0438"), wfdOpts{W: 1920, H: 1200, FPS: 30}, 1920, 1080, 30, "38 00 01 04 00000080"},
+		{"small", caps("10", "000001FF", "00000000", "none", "none"), wfdOpts{W: 640, H: 480, FPS: 30}, 640, 480, 60, "00 00 01 01 00000001"},
+		{"nothing listed: forced", caps("10", "00000000", "00000000", "none", "none"), wfdOpts{W: 1920, H: 1080, FPS: 30}, 1920, 1080, 30, "38 00 01 04 00000080"},
+	} {
+		p, video, err := parseSinkCaps(tc.body, tc.want)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if p.W != tc.w || p.H != tc.h || p.FPS != tc.fps || p.RTCP != 19001 || !strings.HasPrefix(video, tc.video) {
+			t.Errorf("%s: got %dx%d@%d rtcp=%d %q", tc.name, p.W, p.H, p.FPS, p.RTCP, video)
+		}
+	}
+}
+
+func TestWFDHelpers(t *testing.T) {
+	if sink, port := wfdSink([]byte{0x00, 0x00, 0x06, 0x00, 0x11, 0x1c, 0x48, 0x00, 0xc8}); !sink || port != 7240 {
+		t.Errorf("wfdSink: %v %d", sink, port)
+	}
+	if sink, _ := wfdSink([]byte{0x00, 0x00, 0x06, 0x00, 0x10, 0x1c, 0x44, 0x00, 0xc8}); sink {
+		t.Error("a source counted as a sink")
+	}
+	if n := setupPort("RTP/AVP/UDP;unicast;client_port=19004-19005"); n != 19004 {
+		t.Errorf("setupPort: %d", n)
+	}
+	if n := sourcePort(wfdParams{Port: 19002, RTCP: 19003}); n != 19004 {
+		t.Errorf("sourcePort: %d", n)
+	}
+	if q := quirksFor("[TV] LG webOS TV"); q.maxGOP != 30 {
+		t.Errorf("LG quirks: %+v", q)
+	}
+	r := textproto.NewReader(bufio.NewReader(strings.NewReader("RTSP/1.0 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok")))
+	if m, err := readRTSP(r); err != nil || m.body != "ok" {
+		t.Errorf("duplicate Content-Length: %v", err)
+	}
+	r = textproto.NewReader(bufio.NewReader(strings.NewReader("RTSP/1.0 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nok!")))
+	if _, err := readRTSP(r); err == nil {
+		t.Error("conflicting Content-Length accepted")
 	}
 }
