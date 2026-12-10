@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"smon/internal/logx"
 )
@@ -43,6 +44,7 @@ type options struct {
 	newToken   bool
 	verbose    bool
 	json       bool
+	aosp       bool
 
 	set map[string]bool // the flags given on the command line; the rest smon picks
 }
@@ -76,6 +78,7 @@ func parseArgs(args []string) options {
 	fs.BoolVar(&o.tls, "tls", false, "web: serve the viewer over HTTPS with smon's own certificate; install it on the device once (see the docs) for app install and keeping the screen awake")
 	fs.BoolVar(&o.qr, "qr", true, "web: also print the viewer URL as a QR code")
 	fs.BoolVar(&o.newToken, "new-token", false, "web/usb: replace the saved access token, so old URLs stop working")
+	fs.BoolVar(&o.aosp, "aosp", false, "miracast: fix for Android-based sinks (TV boxes, projectors) that connect but stay black")
 	fs.BoolVar(&o.json, "json", false, "doctor, list: print JSON (for scripts and smon-tray)")
 	fs.BoolVar(&o.verbose, "v", false, "verbose: also log detail such as bitrate changes, encoder benchmarks and viewer connection states (or set SMON_DEBUG=1)")
 	_ = fs.Parse(args[1:]) // ExitOnError: never returns an error
@@ -96,6 +99,9 @@ func parseArgs(args []string) options {
 	}
 	if o.portrait && o.width > o.height {
 		o.width, o.height = o.height, o.width
+	}
+	if o.aosp && !strings.HasPrefix(fs.Arg(0), "miracast:") {
+		logx.Usagef("-aosp works with smon cast miracast:… only")
 	}
 	switch o.cmd {
 	case "list", "doctor", "web", "usb":

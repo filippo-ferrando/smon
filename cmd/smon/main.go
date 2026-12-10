@@ -117,7 +117,7 @@ func main() {
 	case "usb":
 		err = web.ServeUSB(d, o.addr, o.kbps, opts)
 	default:
-		err = cast.Cast(d, o.target, o.kbps, o.addr, snd)
+		err = cast.Cast(d, o.target, o.kbps, o.addr, snd, cast.Options{AOSP: o.aosp})
 	}
 	shutdown() // waits for a Ctrl-C's teardown, if one is running
 	if signaled.Load() {

@@ -118,7 +118,8 @@ func findMiracast(bus *dbus.Conn, scan time.Duration) ([]p2pPeer, error) {
 
 // castMiracast connects to the Wi-Fi Display sink named target (name or MAC)
 // over Wi-Fi Direct and streams to it until either side stops.
-func castMiracast(d *display.Display, target string, kbps int, snd *audio.Audio) error {
+// opts.AOSP turns on the fix for Android-based sinks.
+func castMiracast(d *display.Display, target string, kbps int, snd *audio.Audio, opts Options) error {
 	bus, err := dbus.SystemBus()
 	if err != nil {
 		return err
@@ -168,19 +169,51 @@ func castMiracast(d *display.Display, target string, kbps int, snd *audio.Audio)
 				logx.Infof("miracast", "monitor resized to the sink's %dx%d", p.W, p.H)
 			}
 		}
-		send := fmt.Sprintf("rtpmp2tpay pt=33 mtu=1328 ! udpsink host=%s port=%d bind-port=%d sync=false async=false",
-			c.RemoteAddr().(*net.TCPAddr).IP, p.Port, sourcePort(p))
-		return startGst(d.Pipeline(kbps, p.W, p.H, p.FPS, gop, wfdTail(p, src, send)))
+		host := c.RemoteAddr().(*net.TCPAddr).IP
+		if !opts.AOSP {
+			send := fmt.Sprintf("rtpmp2tpay pt=33 mtu=1328 ! udpsink host=%s port=%d bind-port=%d sync=false async=false", host, p.Port, sourcePort(p))
+			return startGst(d.Pipeline(kbps, p.W, p.H, p.FPS, gop, wfdTail(p, src, 0x1000, send)))
+		}
+		return playAOSP(d, kbps, gop, p, src, &net.UDPAddr{IP: host, Port: p.Port})
 	})
+}
+
+// playAOSP streams like the default path, but through relayTS, which
+// rewrites the PAT and PMT the way Android-based sinks need.
+func playAOSP(d *display.Display, kbps, gop int, p wfdParams, src string, sink *net.UDPAddr) (func(), <-chan error, error) {
+	in, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		return nil, nil, err
+	}
+	out, err := net.ListenUDP("udp", &net.UDPAddr{Port: sourcePort(p)})
+	if err != nil {
+		in.Close()
+		return nil, nil, err
+	}
+	send := fmt.Sprintf("udpsink host=127.0.0.1 port=%d sync=false async=false", in.LocalAddr().(*net.UDPAddr).Port)
+	stop, done, err := startGst(d.Pipeline(kbps, p.W, p.H, p.FPS, gop, wfdTail(p, src, aospPMT, send)))
+	if err != nil {
+		in.Close()
+		out.Close()
+		return nil, nil, err
+	}
+	go func() {
+		if err := relayTS(in, out, sink); err != nil {
+			logx.Warnf("miracast", "relay to the sink: %v", err)
+		}
+	}()
+	logx.Infof("miracast", "-aosp: PMT on 0x%04x, tables version %d", aospPMT, tsVersion)
+	return func() { stop(); in.Close(); out.Close() }, done, nil
 }
 
 // wfdTail muxes the encoded H.264 (and AAC from the pulse source src, if
 // the sink takes audio) into MPEG-TS with the PIDs the WFD spec uses (video
-// 0x1011, audio 0x1100, PMT 0x1000), 7 packets per buffer, and hands it to
-// send. Some sinks show a black screen with mpegtsmux's default PIDs.
-func wfdTail(p wfdParams, src, send string) string {
+// 0x1011, audio 0x1100; the PMT on pmt, 0x1000 normally), 7 packets per
+// buffer, and hands it to send. Some sinks show a black screen with
+// mpegtsmux's default PIDs.
+func wfdTail(p wfdParams, src string, pmt int, send string) string {
 	t := "queue ! mux.sink_4113 " +
-		"mpegtsmux name=mux alignment=7 prog-map=program_map,sink_4113=(int)1,sink_4352=(int)1,PMT_1=(uint)4096 " +
+		fmt.Sprintf("mpegtsmux name=mux alignment=7 prog-map=program_map,sink_4113=(int)1,sink_4352=(int)1,PMT_1=(uint)%d ", pmt) +
 		"pat-interval=9000 pmt-interval=9000 pcr-interval=3600 ! " + send
 	if p.Audio {
 		t += " pulsesrc device=" + src + " ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! avenc_aac ! aacparse ! queue ! mux.sink_4352"

@@ -60,8 +60,13 @@ func AAC(target string) bool {
 	return isURL
 }
 
+// Options are the Miracast extras.
+type Options struct {
+	AOSP bool // the fix for Android-based sinks (see wfdts.go)
+}
+
 // Cast streams the display to target (see targets).
-func Cast(d *display.Display, target string, kbps int, addr string, snd *audio.Audio) error {
+func Cast(d *display.Display, target string, kbps int, addr string, snd *audio.Audio, opts Options) error {
 	proto, name, _ := strings.Cut(target, ":")
 	switch proto {
 	case "webos":
@@ -77,7 +82,7 @@ func Cast(d *display.Display, target string, kbps int, addr string, snd *audio.A
 	case "roku":
 		return castRoku(d, name, kbps, addr, snd)
 	case "miracast":
-		return castMiracast(d, name, kbps, snd)
+		return castMiracast(d, name, kbps, snd, opts)
 	case "airplay":
 		if strings.Contains(name, ":") { // host:port given directly
 			return castAirPlay(d, name, kbps)

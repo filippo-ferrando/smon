@@ -113,6 +113,10 @@ smon drives Wi-Fi Direct through NetworkManager, so you need a Wi-Fi card that e
   fps, within the sink's H.264 level), and in extend mode resizes the monitor to it, so frames go
   out 1:1 without scaling.
 - Sinks that wait for the source to call (Samsung 2024+, some LG) are dialled after 4 s.
+- **Android TV boxes and projectors** that connect but show a black screen: add `-aosp`
+  (`smon cast -aosp miracast:<name>`). Android's WFD sink ignores tables with version 0, which
+  is all GStreamer writes, so smon moves the PMT to 0x0100 and rewrites PAT and PMT as
+  version 1 on their way out.
 - With firewalld, the Wi-Fi Direct link is put in the `trusted` zone while it lasts; with ufw,
   run `sudo ufw allow 7236/tcp`. `smon doctor` checks the
   rest of the setup.

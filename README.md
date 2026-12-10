@@ -157,6 +157,7 @@ smon cast [flags] <target>  cast to miracast:<name|mac>, airplay:<name|host:port
 | `-tls` | off | `web`: serve the viewer over HTTPS (install smon's certificate on the device first) |
 | `-new-token` | off | Replace the saved access token (old links stop working) |
 | `-audio` | `true` | Add the *Second Monitor (smon)* sound output |
+| `-aosp` | off | `cast miracast:` only: fix for Android-based sinks (TV boxes, projectors) that connect but stay black |
 | `-compositor umbriel\|hyprland\|sway\|labwc\|kde\|gnome` | detected | Force a compositor backend |
 
 Some examples:
