@@ -118,8 +118,13 @@ smon drives Wi-Fi Direct through NetworkManager, so you need a Wi-Fi card that e
   is all GStreamer writes, so smon moves the PMT to 0x0100 and rewrites PAT and PMT as
   version 1 on their way out.
 - With firewalld, the Wi-Fi Direct link is put in the `trusted` zone while it lasts; with ufw,
-  run `sudo ufw allow 7236/tcp`. `smon doctor` checks the
+  run `sudo ufw allow 7236/tcp` (and `7239/tcp` for the TV's input). `smon doctor` checks the
   rest of the setup.
+- **Input from the TV:** with `-input` (touch, pointer) and `-keyboard`, a TV or projector that
+  supports the WFD input back channel (UIBC) drives the desktop like a browser viewer does:
+  `smon cast -input -keyboard miracast:<name>`. smon offers only what the TV lists, and says so
+  when it lists nothing. Keys arrive as characters and are typed on a US layout; scroll, zoom and
+  rotate gestures are ignored.
 - Miracast is H.264 only: `-codec` must stay `h264`.
 - Audio is AAC inside the MPEG-TS, sent when the sink advertises AAC and audio is on.
 - The sink connects back to smon on **TCP 7236**. Open it in your firewall.
@@ -265,5 +270,6 @@ With ufw, for example:
 ```sh
 sudo ufw allow 8080              # web, TV browsers, DLNA, Cast, Roku
 sudo ufw allow 7236/tcp          # Miracast
+sudo ufw allow 7239/tcp          # Miracast input from the TV (-input, -keyboard)
 sudo ufw allow from <receiver-ip> # AirPlay
 ```

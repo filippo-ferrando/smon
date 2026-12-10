@@ -118,7 +118,7 @@ func findMiracast(bus *dbus.Conn, scan time.Duration) ([]p2pPeer, error) {
 
 // castMiracast connects to the Wi-Fi Display sink named target (name or MAC)
 // over Wi-Fi Direct and streams to it until either side stops.
-// opts.AOSP turns on the fix for Android-based sinks.
+// opts adds the Android fix and the TV's input (UIBC).
 func castMiracast(d *display.Display, target string, kbps int, snd *audio.Audio, opts Options) error {
 	bus, err := dbus.SystemBus()
 	if err != nil {
@@ -150,6 +150,17 @@ func castMiracast(d *display.Display, target string, kbps int, snd *audio.Audio,
 
 	q := quirksFor(peer.Name)
 	o := wfdOpts{W: d.W, H: d.H, FPS: d.FPS, NoKeepalive: q.noKeepalive}
+	in := uibcFor(opts)
+	if in != nil {
+		uln, err := net.ListenTCP("tcp", &net.TCPAddr{Port: uibcPort})
+		if err != nil {
+			logx.Warnf("miracast", "no input from the TV: listen %d: %v", uibcPort, err)
+		} else {
+			defer uln.Close()
+			go serveUIBC(uln, c.RemoteAddr().(*net.TCPAddr).IP, in)
+			o.UIBC = in.caps()
+		}
+	}
 	src := "" // smon output device's monitor; "" sends video only
 	if snd != nil {
 		if src, err = snd.Source(); err != nil {
@@ -169,6 +180,10 @@ func castMiracast(d *display.Display, target string, kbps int, snd *audio.Audio,
 				logx.Infof("miracast", "monitor resized to the sink's %dx%d", p.W, p.H)
 			}
 		}
+		if in != nil {
+			in.w.Store(int32(p.W))
+			in.h.Store(int32(p.H))
+		}
 		host := c.RemoteAddr().(*net.TCPAddr).IP
 		if !opts.AOSP {
 			send := fmt.Sprintf("rtpmp2tpay pt=33 mtu=1328 ! udpsink host=%s port=%d bind-port=%d sync=false async=false", host, p.Port, sourcePort(p))
@@ -176,6 +191,21 @@ func castMiracast(d *display.Display, target string, kbps int, snd *audio.Audio,
 		}
 		return playAOSP(d, kbps, gop, p, src, &net.UDPAddr{IP: host, Port: p.Port})
 	})
+}
+
+// uibcFor wraps the input devices in opts for UIBC; nil without any.
+func uibcFor(opts Options) *uibcInput {
+	if opts.Touch == nil && opts.Keyboard == nil {
+		return nil
+	}
+	in := &uibcInput{}
+	if opts.Touch != nil { // a nil *Touch in the interface would not be nil
+		in.touch = opts.Touch
+	}
+	if opts.Keyboard != nil {
+		in.kbd = opts.Keyboard
+	}
+	return in
 }
 
 // playAOSP streams like the default path, but through relayTS, which

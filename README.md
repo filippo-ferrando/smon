@@ -84,7 +84,7 @@ smon picks the compositor automatically. Use `-compositor umbriel|hyprland|sway|
 | --- | --- | --- | --- | --- | --- |
 | Any browser on the LAN | `smon web` | WebRTC (HTTPS with `-tls`) | H.264, H.265, AV1 | Opus | Yes |
 | Android over USB | `smon usb` | WebSocket over `adb reverse` | H.264, H.265, AV1 | Opus | Yes |
-| Miracast sinks | `smon cast miracast:…` | Wi-Fi Direct, MPEG-TS/RTP | H.264 | AAC | No |
+| Miracast sinks | `smon cast miracast:…` | Wi-Fi Direct, MPEG-TS/RTP | H.264 | AAC | Yes, if the TV sends input back (UIBC) |
 | Open AirPlay receivers | `smon cast airplay:…` | AirPlay mirroring | H.264 | No | No |
 | LG webOS TVs | `smon cast webos:…` | TV browser on the WebRTC page | H.264 | Opus | No |
 | Samsung Tizen TVs | `smon cast samsung:…` | TV browser on the WebRTC page | H.264 | Opus | No |

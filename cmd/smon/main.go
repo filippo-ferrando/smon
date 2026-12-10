@@ -38,8 +38,8 @@ func main() {
 		}
 		return
 	}
-	if o.cmd == "cast" && (o.input || o.keyboard) {
-		logx.Usagef("-input and -keyboard work only with web and usb")
+	if o.cmd == "cast" && (o.input || o.keyboard) && !strings.HasPrefix(o.target, "miracast:") {
+		logx.Usagef("-input and -keyboard work only with web, usb and miracast")
 	}
 	codec, err := gst.CodecByName(o.codec)
 	if err != nil {
@@ -117,7 +117,7 @@ func main() {
 	case "usb":
 		err = web.ServeUSB(d, o.addr, o.kbps, opts)
 	default:
-		err = cast.Cast(d, o.target, o.kbps, o.addr, snd, cast.Options{AOSP: o.aosp})
+		err = cast.Cast(d, o.target, o.kbps, o.addr, snd, cast.Options{AOSP: o.aosp, Touch: tch, Keyboard: kbd})
 	}
 	shutdown() // waits for a Ctrl-C's teardown, if one is running
 	if signaled.Load() {

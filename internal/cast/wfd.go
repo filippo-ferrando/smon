@@ -21,16 +21,18 @@ import (
 // wfdParams is the stream format negotiated with a sink.
 type wfdParams struct {
 	W, H, FPS int
-	Audio     bool // AAC 48kHz stereo
-	Port      int  // sink RTP port
-	RTCP      int  // sink RTCP port, 0 if none
+	Audio     bool     // AAC 48kHz stereo
+	Port      int      // sink RTP port
+	RTCP      int      // sink RTCP port, 0 if none
+	UIBC      []string // the generic input types the sink sends back; nil: no UIBC
 }
 
 // wfdOpts is what the source asks for: the wanted size, and its quirks.
 type wfdOpts struct {
-	W, H, FPS   int  // the size smon would like to send
-	Audio       bool // offer AAC
-	NoKeepalive bool // never send M16 (Microsoft adapters answer it with TEARDOWN)
+	W, H, FPS   int      // the size smon would like to send
+	Audio       bool     // offer AAC
+	NoKeepalive bool     // never send M16 (Microsoft adapters answer it with TEARDOWN)
+	UIBC        []string // the generic input types smon can play (uibcInput.caps); nil: no UIBC
 }
 
 // wfdMode is one entry of the WFD CEA or VESA resolution tables.
@@ -264,6 +266,10 @@ func parseSinkCaps(body string, want wfdOpts) (wfdParams, string, error) {
 	}
 	video := fmt.Sprintf("%02X 00 01 %02X %08X %08X 00000000 %s %s 0000 00 none none", m.native(), m.level, ceaBits, vesaBits, best[5], best[6])
 
+	if v := vals["wfd_uibc_capability"]; len(want.UIBC) > 0 && v != "" && v != "none" {
+		p.UIBC = uibcCaps(v, want.UIBC)
+	}
+
 	// wfd_audio_codecs: LPCM 00000003 00, AAC 00000001 00
 	for a := range strings.SplitSeq(vals["wfd_audio_codecs"], ",") {
 		t := strings.Fields(a)
@@ -298,6 +304,11 @@ func runWFD(c net.Conn, o wfdOpts, play func(wfdParams) (stop func(), done <-cha
 		return err
 	}
 	defer stop()
+	if len(p.UIBC) > 0 { // some sinks open UIBC only when told again once playing
+		time.AfterFunc(1500*time.Millisecond, func() {
+			_, _ = w.request("SET_PARAMETER", wfdURL, "Session: "+wfdSession+"\r\n", "wfd_uibc_setting: enable\r\n")
+		})
+	}
 	return w.serve(done, !o.NoKeepalive)
 }
 
@@ -318,6 +329,9 @@ func (w *wfdConn) negotiate(o wfdOpts) (wfdParams, error) {
 
 	// M3: ask what the sink can do.
 	ask := "wfd_content_protection\r\nwfd_client_rtp_ports\r\nwfd_audio_codecs\r\nwfd_video_formats\r\n"
+	if len(o.UIBC) > 0 {
+		ask += "wfd_uibc_capability\r\n"
+	}
 	m3, err := w.request("GET_PARAMETER", wfdURL, "", ask)
 	if err != nil {
 		return wfdParams{}, fmt.Errorf("M3: %w", err)
@@ -330,6 +344,9 @@ func (w *wfdConn) negotiate(o wfdOpts) (wfdParams, error) {
 		logx.Warnf("miracast", "the sink takes no AAC audio; video only")
 	}
 	p.Audio = p.Audio && o.Audio
+	if len(o.UIBC) > 0 && len(p.UIBC) == 0 {
+		logx.Warnf("miracast", "the TV sends no input back (no UIBC with %s): -input and -keyboard do nothing here", strings.Join(o.UIBC, ", "))
+	}
 	audio := "none"
 	if p.Audio {
 		audio = "AAC 00000001 00"
@@ -339,6 +356,10 @@ func (w *wfdConn) negotiate(o wfdOpts) (wfdParams, error) {
 	local := w.c.LocalAddr().(*net.TCPAddr)
 	m4 := fmt.Sprintf("wfd_content_protection: none\r\nwfd_video_formats: %s\r\nwfd_audio_codecs: %s\r\nwfd_presentation_URL: rtsp://%s/wfd1.0/streamid=0 none\r\nwfd_client_rtp_ports: RTP/AVP/UDP;unicast %d %d mode=play\r\n",
 		video, audio, local, p.Port, p.RTCP)
+	if len(p.UIBC) > 0 { // only what the sink listed: a strict one rejects all of M4 otherwise
+		m4 += fmt.Sprintf("wfd_uibc_capability: input_category_list=GENERIC;generic_cap_list=%s;hidc_cap_list=none;port=%d\r\nwfd_uibc_setting: enable\r\n",
+			strings.Join(p.UIBC, ", "), uibcPort)
+	}
 	if _, err := w.request("SET_PARAMETER", wfdURL, "", m4); err != nil {
 		return wfdParams{}, fmt.Errorf("M4: %w", err)
 	}

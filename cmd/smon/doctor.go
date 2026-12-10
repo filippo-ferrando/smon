@@ -224,7 +224,7 @@ func checkMiracast(r *report) {
 		r.add(g, "P2P subnet", "fail", ifc+" already uses 192.168.49.0/24", "Wi-Fi Direct groups use that subnet; move "+ifc+" to another one")
 	}
 	if firewall() == "ufw" {
-		r.add(g, "firewall", "warn", "ufw is active (its rules need root to read)", "if the TV never connects: sudo ufw allow 7236/tcp")
+		r.add(g, "firewall", "warn", "ufw is active (its rules need root to read)", "if the TV never connects: sudo ufw allow 7236/tcp (and 7239/tcp for its input)")
 	}
 }
 

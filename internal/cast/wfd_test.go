@@ -26,7 +26,7 @@ func TestWFDHandshake(t *testing.T) {
 			res <- err
 			return
 		}
-		res <- runWFD(c, wfdOpts{W: 1920, H: 1080, FPS: 30, Audio: true}, func(p wfdParams) (func(), <-chan error, error) {
+		res <- runWFD(c, wfdOpts{W: 1920, H: 1080, FPS: 30, Audio: true, UIBC: []string{"Keyboard", "Mouse", "SingleTouch", "MultiTouch"}}, func(p wfdParams) (func(), <-chan error, error) {
 			got = p
 			return func() { stopped = true }, make(chan error), nil
 		})
@@ -66,8 +66,12 @@ func TestWFDHandshake(t *testing.T) {
 	answer("M2")
 	ok(expect("GET_PARAMETER"), "wfd_audio_codecs: LPCM 00000002 00, AAC 00000001 00\r\n"+ // M3
 		"wfd_video_formats: 40 00 02 10 0001FFFF 1FFFFFFF 00000FFF 00 0000 0000 11 none none, 01 08 0001FFFF 1FFFFFFF 00000FFF 00 0000 0000 11 none none\r\n"+
-		"wfd_client_rtp_ports: RTP/AVP/UDP;unicast 19000 0 mode=play\r\n")
+		"wfd_client_rtp_ports: RTP/AVP/UDP;unicast 19000 0 mode=play\r\n"+
+		"wfd_uibc_capability: input_category_list=GENERIC;generic_cap_list=Mouse, SingleTouch;hidc_cap_list=none;port=none\r\n")
 	m4 := expect("SET_PARAMETER")
+	if !strings.Contains(m4.body, "generic_cap_list=Mouse, SingleTouch;hidc_cap_list=none;port=7239") || !strings.Contains(m4.body, "wfd_uibc_setting: enable") {
+		t.Fatalf("no UIBC in M4: %q", m4.body)
+	}
 	if !strings.Contains(m4.body, "wfd_video_formats: 38 00 01 04 00000080 00000000") || !strings.Contains(m4.body, "AAC 00000001 00") ||
 		!strings.Contains(m4.body, "wfd_content_protection: none") {
 		t.Fatalf("bad M4 body: %q", m4.body)
@@ -90,7 +94,8 @@ func TestWFDHandshake(t *testing.T) {
 	if err := <-res; err != nil {
 		t.Fatal(err)
 	}
-	if got.W != 1920 || got.H != 1080 || got.FPS != 30 || !got.Audio || got.Port != 19000 || !stopped {
+	if got.W != 1920 || got.H != 1080 || got.FPS != 30 || !got.Audio || got.Port != 19000 ||
+		strings.Join(got.UIBC, ",") != "Mouse,SingleTouch" || !stopped {
 		t.Fatalf("params %+v stopped=%v", got, stopped)
 	}
 }

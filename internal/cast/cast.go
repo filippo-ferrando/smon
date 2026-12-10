@@ -11,6 +11,7 @@ import (
 
 	"smon/internal/audio"
 	"smon/internal/display"
+	"smon/internal/touch"
 )
 
 // targets is what Cast takes, for errors and usage.
@@ -62,7 +63,9 @@ func AAC(target string) bool {
 
 // Options are the Miracast extras.
 type Options struct {
-	AOSP bool // the fix for Android-based sinks (see wfdts.go)
+	AOSP     bool            // the fix for Android-based sinks (see wfdts.go)
+	Touch    *touch.Touch    // the TV's touch and pointer drive this (UIBC); nil: none
+	Keyboard *touch.Keyboard // the TV's keys drive this (UIBC); nil: none
 }
 
 // Cast streams the display to target (see targets).
