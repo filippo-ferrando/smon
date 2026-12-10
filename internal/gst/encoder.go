@@ -88,6 +88,7 @@ func encoderChain(enc string, w, h, fps, kbps, gop int, q string) string {
 var (
 	encMu     sync.Mutex
 	encPicked = map[pickKey]string{}
+	encTime   = map[pickKey]time.Duration{} // the pick's time per frame, when known
 )
 
 // pickKey is what a pick is for: a codec at an output size (see sizeKey).
@@ -128,6 +129,9 @@ func pickEncoder(c *Codec, w, h, fps, kbps int) string {
 	if e, ok := cache[key]; ok && slices.Contains(cands, e) {
 		logx.Infof("encoder", "using %s (saved in %s; set SMON_ENCODER to override)", e, encoderCache())
 		encPicked[keyFor(c, w, h)] = e
+		if t, err := time.ParseDuration(cache[key+timeSuffix]); err == nil {
+			encTime[keyFor(c, w, h)] = t
+		}
 		return e
 	}
 	best, bestT := c.soft[0], time.Duration(1<<62)
@@ -145,10 +149,53 @@ func pickEncoder(c *Codec, w, h, fps, kbps int) string {
 	logx.Infof("encoder", "using %s (set SMON_ENCODER to override)", best)
 	encPicked[keyFor(c, w, h)] = best
 	if bestT < 1<<62 { // a real winner, not the fallback
+		encTime[keyFor(c, w, h)] = bestT
 		cache[key] = best
+		cache[key+timeSuffix] = bestT.Round(10 * time.Microsecond).String()
 		saveEncoderCache(cache)
 	}
 	return best
+}
+
+// timeSuffix marks the cache entry holding a pick's time per frame.
+const timeSuffix = " time"
+
+// FrameTime is how long the encoder smon uses for codec c at w x h takes per
+// frame (picking it first, if not done yet), which is also the latency it
+// adds; 0 if unknown (SMON_ENCODER, or nothing worked).
+func FrameTime(c *Codec, w, h, fps, kbps int) (enc string, t time.Duration) {
+	enc = pickEncoder(c, w, h, fps, kbps)
+	encMu.Lock()
+	t, ok := encTime[keyFor(c, w, h)]
+	encMu.Unlock()
+	if ok || os.Getenv("SMON_ENCODER") != "" {
+		return enc, t
+	}
+	// Picked before smon kept times: time the winner alone, once.
+	t, err := benchEncoder(enc, w, h, fps, kbps)
+	if err != nil {
+		return enc, 0
+	}
+	encMu.Lock()
+	defer encMu.Unlock()
+	encTime[keyFor(c, w, h)] = t
+	cache := loadEncoderCache()
+	cache[cacheKey(c, w, h, encoderCandidates(c))+timeSuffix] = t.Round(10 * time.Microsecond).String()
+	saveEncoderCache(cache)
+	return enc, t
+}
+
+// AutoKbps is the bitrate smon picks for codec c at w x h and fps when no
+// -kbps is given: about 0.13 bit per pixel per frame for H.264 (8 Mbps at
+// 1080p30, 16 at 1080p60), less for H.265 and AV1, which compress better.
+// Desktop text stays sharp at that rate; WebRTC's adaptive bitrate still
+// goes lower when the network needs it.
+func AutoKbps(c *Codec, w, h, fps int) int {
+	bpp := 0.13
+	if c != nil && c != H264 {
+		bpp = 0.07
+	}
+	return min(max(int(float64(w*h*fps)*bpp/1000)/500*500, 2000), 30000)
 }
 
 // ForgetEncoder drops the encoder picked for w x h, in memory and on disk,
@@ -161,6 +208,7 @@ func ForgetEncoder(c *Codec, w, h int) {
 	encMu.Lock()
 	defer encMu.Unlock()
 	delete(encPicked, keyFor(c, w, h))
+	delete(encTime, keyFor(c, w, h))
 	cache := loadEncoderCache()
 	prefix := cacheKey(c, w, h, nil)
 	n := len(cache)
@@ -277,3 +325,7 @@ func benchEncoder(enc string, w, h, fps, kbps int) (time.Duration, error) {
 	}
 	return max(b-a, 0) / (long - short), nil
 }
+
+// Encoders lists codec c's encoders installed here, VA-API ones first
+// (`smon doctor`).
+func Encoders(c *Codec) []string { return encoderCandidates(c) }

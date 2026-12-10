@@ -68,12 +68,19 @@ func (umbriel) DestroyOutput(name string) {
 	_ = exec.Command("umbriel", "config", "unset", modeKey(name)).Run()
 }
 
-// ResizeOutput implements ResizableOutput with a runtime mode override. It
+// ResizeOutput implements ResizableOutput with runtime mode and scale overrides. It
 // places the output by -pos again (its size changed), unless the user has
 // rearranged the displays since: then the saved layout keeps it.
 func (u umbriel) ResizeOutput(name string, spec OutputSpec) error {
 	if out, err := exec.Command("umbriel", "config", "set", modeKey(name), strconv.Quote(modeArg(spec))).CombinedOutput(); err != nil {
 		return fmt.Errorf("umbriel config set %s: %v: %s", modeKey(name), err, out)
+	}
+	if spec.Scaled() {
+		if out, err := exec.Command("umbriel", "config", "set", scaleKey(name), spec.scaleArg()).CombinedOutput(); err != nil {
+			return fmt.Errorf("umbriel config set %s: %v: %s", scaleKey(name), err, out)
+		}
+	} else {
+		_ = exec.Command("umbriel", "config", "unset", scaleKey(name)).Run()
 	}
 	if _, moved := umbrielRearranged.Load(name); spec.Pos == "" || moved {
 		return nil

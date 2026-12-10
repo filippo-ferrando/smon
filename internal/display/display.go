@@ -427,7 +427,7 @@ const encoderTrial = 10 * time.Second
 
 // Pipeline starts capturing the virtual output, scaling it to w x h at fps,
 // encoding it in the display's codec with a keyframe every gop frames, then
-// running tail. It runs in this process so callers can force keyframes and
+// running tail. kbps 0 picks the bitrate for the size (gst.AutoKbps). It runs in this process so callers can force keyframes and
 // change the bitrate while it plays.
 func (d *Display) Pipeline(kbps, w, h, fps, gop int, tail string) (*gst.Pipeline, error) {
 	// pipewiresrc takes its own copy of the portal fd; ours is closed once the
@@ -438,6 +438,9 @@ func (d *Display) Pipeline(kbps, w, h, fps, gop int, tail string) (*gst.Pipeline
 		return nil, err
 	}
 	codec := d.codec()
+	if kbps <= 0 { // auto: for the size actually sent
+		kbps = gst.AutoKbps(codec, w, h, fps)
+	}
 	enc, encName := gst.Encoder(codec, w, h, fps, kbps, gop)
 	src := fmt.Sprintf("pipewiresrc fd=%d path=%d keepalive-time=%d always-copy=true do-timestamp=true", fd, d.node, 1000/d.FPS)
 	if d.capsSized() { // the virtual monitor becomes whatever size we ask for
@@ -497,6 +500,9 @@ func (d *Display) RTPTo(udp *net.UDPConn, kbps, mtu, gop int) (*gst.Pipeline, er
 	return d.Pipeline(kbps, d.W, d.H, d.FPS, gop, tail)
 }
 
+// Scale is the output scale.
+func (d *Display) Scale() float64 { return d.spec.Scale }
+
 // CanResize reports whether Resize works here: a virtual output smon made,
 // on a compositor that can change its mode while it is shared.
 func (d *Display) CanResize() bool {
@@ -509,12 +515,15 @@ func (d *Display) CanResize() bool {
 // follows; a pipeline started after it encodes the new size. The input
 // devices stay as they are: they report positions relative to the output.
 // Not safe to call while another goroutine starts a pipeline.
-func (d *Display) Resize(w, h int) error {
+func (d *Display) Resize(w, h int) error { return d.ResizeScaled(w, h, d.spec.Scale) }
+
+// ResizeScaled is Resize that also sets the output scale.
+func (d *Display) ResizeScaled(w, h int, scale float64) error {
 	if !d.CanResize() {
 		return errors.New("this monitor can't change size while it runs")
 	}
 	spec := d.spec
-	spec.W, spec.H = w, h
+	spec.W, spec.H, spec.Scale = w, h, scale
 	if err := d.comp.(compositor.ResizableOutput).ResizeOutput(d.want, spec); err != nil {
 		return err
 	}

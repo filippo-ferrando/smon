@@ -29,6 +29,7 @@ import (
 // dlnaRenderer is a TV's AVTransport service.
 type dlnaRenderer struct {
 	Name    string
+	Maker   string // the UPnP manufacturer
 	Host    string // IP, from the description URL
 	Service string // urn:schemas-upnp-org:service:AVTransport:N
 	Control string // absolute control URL
@@ -80,6 +81,7 @@ func ssdpLocation(b []byte) string {
 // nest, and the AVTransport service may sit in an embedded one.
 type upnpDevice struct {
 	Name     string `xml:"friendlyName"`
+	Maker    string `xml:"manufacturer"`
 	Services []struct {
 		Type    string `xml:"serviceType"`
 		Control string `xml:"controlURL"`
@@ -117,7 +119,7 @@ func parseRenderer(loc string, desc []byte) (dlnaRenderer, error) {
 			if err != nil {
 				return dlnaRenderer{}, err
 			}
-			return dlnaRenderer{Name: root.Device.Name, Host: base.Hostname(), Service: s.Type, Control: ctl.String()}, nil
+			return dlnaRenderer{Name: root.Device.Name, Maker: root.Device.Maker, Host: base.Hostname(), Service: s.Type, Control: ctl.String()}, nil
 		}
 	}
 	return dlnaRenderer{}, errors.New("no AVTransport service")

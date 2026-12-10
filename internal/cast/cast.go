@@ -41,6 +41,14 @@ func Browser(target string) bool {
 	return proto == "webos" || proto == "samsung" || proto == "adb"
 }
 
+// Buffered reports whether target is a TV player that buffers seconds of
+// stream (HLS, DLNA, stream URLs): a higher frame rate buys nothing there.
+func Buffered(target string) bool {
+	proto, _, _ := strings.Cut(target, ":")
+	_, isURL := urlSinks[proto]
+	return isURL || proto == "dlna" || proto == "chromecast" || proto == "roku"
+}
+
 // AAC reports whether target's audio is AAC (else Opus, or none for AirPlay).
 func AAC(target string) bool {
 	proto, _, _ := strings.Cut(target, ":")

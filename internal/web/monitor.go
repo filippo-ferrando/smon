@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"strconv"
@@ -24,7 +25,8 @@ import (
 type monitor struct {
 	n     int
 	d     *display.Display
-	kbps  int // the ceiling, -kbps
+	kbps  int  // the ceiling, -kbps
+	auto  bool // no -kbps: the ceiling follows the size (gst.AutoKbps)
 	udp   *net.UDPConn
 	video *webrtc.TrackLocalStaticRTP
 	hub   *auHub
@@ -36,8 +38,9 @@ type monitor struct {
 
 	// turnMu is held while the pipeline is replaced, and by stop.
 	turnMu   sync.Mutex
-	portrait atomic.Bool // what its viewer last asked for
-	upright  atomic.Bool // what it is: taller than wide (d.W, d.H change under turnMu)
+	portrait atomic.Bool             // what its viewer last asked for
+	fit      atomic.Pointer[fitSize] // its viewer's screen, when the monitor follows it
+	upright  atomic.Bool             // what it is: taller than wide (d.W, d.H change under turnMu)
 	stopped  bool
 	failed   error // the stream could not restart after a turn
 	noTurn   sync.Once
@@ -52,11 +55,15 @@ func startMonitor(d *display.Display, n, kbps int, vc videoCodec, in *inputs) (*
 	if err != nil {
 		return nil, err
 	}
+	auto := kbps <= 0
+	if auto {
+		kbps = gst.AutoKbps(d.Codec, d.W, d.H, d.FPS)
+	}
 	udp, pipe, err := d.RTP(kbps, rtpMTU, webGOP*d.FPS)
 	if err != nil {
 		return nil, err
 	}
-	m := &monitor{n: n, d: d, kbps: kbps, pipe: pipe, udp: udp, video: video, input: in}
+	m := &monitor{n: n, d: d, kbps: kbps, auto: auto, pipe: pipe, udp: udp, video: video, input: in}
 	m.upright.Store(d.H > d.W)
 	m.hub = &auHub{needKey: m.keyframe}
 	m.peer = peerHooks{keyframe: m.keyframe}
@@ -115,10 +122,13 @@ func (m *monitor) stop() {
 }
 
 // orient asks for the monitor to be portrait or landscape, like the screen
-// of the device showing it. Only a viewer that has the monitor to itself
-// asks (see webServer.orient).
-func (m *monitor) orient(portrait bool) {
+// of the device showing it, and with f its size and scale. Only a viewer
+// that has the monitor to itself asks (see webServer.orient).
+func (m *monitor) orient(portrait bool, f *fitSize) {
 	m.portrait.Store(portrait)
+	if f != nil {
+		m.fit.Store(f)
+	}
 	if !m.d.CanResize() { // its size never changes: d.W and d.H are safe to read
 		if m.d.W != m.d.H && portrait != m.upright.Load() {
 			m.noTurn.Do(func() {
@@ -130,38 +140,45 @@ func (m *monitor) orient(portrait bool) {
 	go m.turn()
 }
 
-// turn makes the monitor portrait or landscape, as its viewer last asked:
-// the output changes size and the stream restarts at it. Viewers stay
-// connected (rtpSplice keeps their RTP continuous); their next frame is a
-// keyframe at the new size.
+// turn makes the monitor portrait or landscape, as its viewer last asked,
+// at the viewer's size when it follows one: the output changes size and the
+// stream restarts at it. Viewers stay connected (rtpSplice keeps their RTP
+// continuous); their next frame is a keyframe at the new size.
 func (m *monitor) turn() {
 	m.turnMu.Lock()
 	defer m.turnMu.Unlock()
 	for !m.stopped && m.failed == nil {
 		want := m.portrait.Load()
-		if m.d.W == m.d.H || want == (m.d.H > m.d.W) { // square: either way
+		w, h, scale := m.target(want)
+		if w == m.d.W && h == m.d.H && scale == m.d.Scale() {
 			return
 		}
-		w, h := m.d.H, m.d.W
+		oldW, oldH, oldScale := m.d.W, m.d.H, m.d.Scale()
 		kbps := m.kbps
-		if m.peer.abr != nil {
+		if m.auto {
+			kbps = gst.AutoKbps(m.d.Codec, w, h, m.d.FPS)
+			m.kbps = kbps
+			if m.peer.abr != nil {
+				m.peer.abr.setMax(kbps)
+			}
+		} else if m.peer.abr != nil {
 			kbps, _ = m.peer.abr.current() // where adaptive bitrate is now
 		}
 		m.pipeline().Stop() // the viewers keep the last frame meanwhile
-		err := m.d.Resize(w, h)
+		err := m.d.ResizeScaled(w, h, scale)
 		if err != nil {
-			logx.Warnf(monitorScope(m.n), "can't turn it %s: %v", orientation(want), err)
+			logx.Warnf(monitorScope(m.n), "can't make it %dx%d: %v", w, h, err)
 		}
 		p, perr := m.d.RTPTo(m.udp, kbps, rtpMTU, webGOP*m.d.FPS)
 		if perr != nil && err == nil { // the new size won't encode: back to the old one
 			logx.Errorf(monitorScope(m.n), "no stream at %dx%d: %v", w, h, perr)
 			err = perr
-			if m.d.Resize(h, w) == nil {
+			if m.d.ResizeScaled(oldW, oldH, oldScale) == nil {
 				p, perr = m.d.RTPTo(m.udp, kbps, rtpMTU, webGOP*m.d.FPS)
 			}
 		}
 		if perr != nil {
-			m.failed = fmt.Errorf("the stream did not restart after turning: %w", perr)
+			m.failed = fmt.Errorf("the stream did not restart after resizing: %w", perr)
 			return
 		}
 		m.pipeMu.Lock()
@@ -172,8 +189,54 @@ func (m *monitor) turn() {
 		if err != nil {
 			return // stays as it was: don't try again until the viewer turns again
 		}
-		logx.Infof(monitorScope(m.n), "%s turned %s: %dx%d", m.d.Output(), orientation(want), m.d.W, m.d.H)
+		logx.Infof(monitorScope(m.n), "%s now %dx%d %s, scale %g, for its viewer", m.d.Output(), m.d.W, m.d.H, orientation(want), m.d.Scale())
 	}
+}
+
+// target is the size and scale the monitor should have: its viewer's screen
+// when it follows one, else its own size turned the way want says.
+func (m *monitor) target(portrait bool) (w, h int, scale float64) {
+	long, short, scale := max(m.d.W, m.d.H), min(m.d.W, m.d.H), m.d.Scale()
+	if f := m.fit.Load(); f != nil {
+		long, short = f.long, f.short
+		if f.scale > 0 {
+			scale = f.scale
+		}
+	}
+	if portrait {
+		return short, long, scale
+	}
+	return long, short, scale
+}
+
+// fitSize is the monitor size and scale for a viewer's screen.
+type fitSize struct {
+	long, short int
+	scale       float64 // 0: keep the monitor's
+}
+
+// fitMaxLong caps the long side of a monitor sized to its viewer: past
+// 2560 pixels most encoders lose the frame rate (and the latency) it costs.
+const fitMaxLong = 2560
+
+// fitViewer sizes a monitor for a screen of long x short device pixels at
+// device pixel ratio dpr: the screen's own aspect, at most fitMaxLong,
+// multiples of 8 for the encoders; with autoScale, a scale near dpr that
+// keeps the monitor at least 1280 logical pixels wide (a usable desktop),
+// in steps of 0.25. nil when the viewer reported no size.
+func fitViewer(long, short int, dpr float64, autoScale bool) *fitSize {
+	if long < 320 || short < 240 {
+		return nil
+	}
+	if long > fitMaxLong {
+		short = short * fitMaxLong / long
+		long = fitMaxLong
+	}
+	f := &fitSize{long: long / 8 * 8, short: short / 8 * 8}
+	if autoScale {
+		f.scale = max(1, math.Floor(min(dpr, float64(f.long)/1280)*4)/4)
+	}
+	return f
 }
 
 func orientation(portrait bool) string {
@@ -302,24 +365,29 @@ func monitorParam(r *http.Request) int {
 }
 
 // orientMsg is what a viewer sends when its screen turns, and on connecting:
-// {"t":"orient","portrait":true}.
+// {"t":"orient","portrait":true,"long":2560,"short":1600,"dpr":2}, its
+// screen in device pixels (older pages send no size).
 type orientMsg struct {
-	T        string `json:"t"`
-	Portrait bool   `json:"portrait"`
+	T        string  `json:"t"`
+	Portrait bool    `json:"portrait"`
+	Long     int     `json:"long,omitempty"`
+	Short    int     `json:"short,omitempty"`
+	DPR      float64 `json:"dpr,omitempty"`
 }
 
 // parseOrient reads an orientMsg; ok is false for any other message.
-func parseOrient(b []byte) (portrait, ok bool) {
-	var m orientMsg
+func parseOrient(b []byte) (m orientMsg, ok bool) {
 	if !bytes.Contains(b, []byte(`"orient"`)) || json.Unmarshal(b, &m) != nil || m.T != "orient" {
-		return false, false
+		return orientMsg{}, false
 	}
-	return m.Portrait, true
+	return m, true
 }
 
-// orient turns monitor n to match the screen of viewer cid, when cid is its
-// only viewer: two devices showing one monitor would fight over it.
-func (s *webServer) orient(n int, cid string, portrait bool) {
+// orient turns monitor n to match the screen of viewer cid (and with fit,
+// its size), when cid is its only viewer: two devices showing one monitor
+// would fight over it.
+func (s *webServer) orient(n int, cid string, o orientMsg) {
+	portrait := o.Portrait
 	m := s.monitor(n)
 	if m == nil || !s.rotate {
 		return
@@ -330,7 +398,11 @@ func (s *webServer) orient(n int, cid string, portrait bool) {
 		}
 		return
 	}
-	m.orient(portrait)
+	var f *fitSize
+	if s.fit {
+		f = fitViewer(o.Long, o.Short, o.DPR, s.autoScale)
+	}
+	m.orient(portrait, f)
 }
 
 // monitorScope names monitor n in log lines.

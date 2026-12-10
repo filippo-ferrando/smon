@@ -106,7 +106,12 @@ function portraitNow() {
   return innerHeight > innerWidth;
 }
 let orientSend = null, orientTimer;
-const sendOrient = () => orientSend && orientSend(JSON.stringify({ t: 'orient', portrait: portraitNow() }));
+// The screen in device pixels too, so smon can give the monitor its size.
+function screenPx() {
+  const r = devicePixelRatio || 1, a = Math.round(screen.width * r), b = Math.round(screen.height * r);
+  return { long: Math.max(a, b), short: Math.min(a, b), dpr: r };
+}
+const sendOrient = () => orientSend && orientSend(JSON.stringify({ t: 'orient', portrait: portraitNow(), ...screenPx() }));
 // Wait for the turn to settle: a device put down flat can flip back and forth.
 const onTurn = () => { clearTimeout(orientTimer); orientTimer = setTimeout(sendOrient, 600); };
 if (screen.orientation) screen.orientation.addEventListener('change', onTurn);

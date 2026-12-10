@@ -33,6 +33,9 @@ type p2pPeer struct {
 	Name string
 	MAC  string
 	Port int // the sink's own RTSP port, for sinks that wait to be dialled
+
+	Maker, Model string
+	Strength     int // signal, percent
 }
 
 // p2pDevice returns NetworkManager's Wi-Fi P2P device.
@@ -103,7 +106,12 @@ func findMiracast(bus *dbus.Conn, scan time.Duration) ([]p2pPeer, error) {
 			s, _ := v.Value().(string)
 			return s
 		}
-		peers = append(peers, p2pPeer{Path: path, Name: str("Name"), MAC: str("HwAddress"), Port: port})
+		strength, _ := o.GetProperty(nmDest + ".WifiP2PPeer.Strength")
+		pct, _ := strength.Value().(byte)
+		peers = append(peers, p2pPeer{
+			Path: path, Name: str("Name"), MAC: str("HwAddress"), Port: port,
+			Maker: str("Manufacturer"), Model: str("Model"), Strength: int(pct),
+		})
 	}
 	return peers, nil
 }
@@ -239,7 +247,7 @@ func sinkConn(ln *net.TCPListener, iface string, peer p2pPeer, timeout time.Dura
 				}
 			}
 		case <-deadline:
-			return nil, fmt.Errorf("sink never connected to port %d (firewall? `sudo ufw allow %d/tcp`)", wfdPort, wfdPort)
+			return nil, fmt.Errorf("sink never connected to port %d (firewall? `sudo ufw allow %d/tcp`; `smon doctor` checks the setup)", wfdPort, wfdPort)
 		}
 	}
 }
@@ -369,7 +377,7 @@ func waitActive(bus *dbus.Conn, active dbus.ObjectPath, timeout time.Duration) (
 				}
 			}
 		case 3, 4: // deactivating, deactivated
-			return "", errors.New("Wi-Fi Direct link failed (declined on the TV, or no free P2P group slot)")
+			return "", errors.New("Wi-Fi Direct link failed (declined on the TV, or no P2P group slot free: `smon doctor`)")
 		}
 	}
 	return "", errors.New("Wi-Fi Direct link not up after 35 s (accept the request on the TV)")
@@ -383,4 +391,15 @@ func startGst(g *gst.Pipeline, err error) (func(), <-chan error, error) {
 	done := make(chan error, 1)
 	go func() { done <- g.Wait() }()
 	return g.Stop, done, nil
+}
+
+// P2PReady reports whether NetworkManager has a Wi-Fi P2P device, which
+// Miracast needs (`smon doctor`).
+func P2PReady() error {
+	bus, err := dbus.SystemBus()
+	if err != nil {
+		return err
+	}
+	_, err = p2pDevice(bus)
+	return err
 }

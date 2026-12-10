@@ -41,3 +41,21 @@ func TestSizeKeyPortrait(t *testing.T) {
 		t.Fatalf("landscape key changed: %q (saved picks would be lost)", cacheKey(H264, 1920, 1080, cands))
 	}
 }
+
+func TestAutoKbps(t *testing.T) {
+	for _, tc := range []struct {
+		c         *Codec
+		w, h, fps int
+		want      int
+	}{
+		{H264, 1920, 1080, 30, 8000},
+		{H264, 1920, 1080, 60, 16000},
+		{H264, 2560, 1600, 60, 30000}, // the cap
+		{H265, 1920, 1080, 30, 4000},
+		{H264, 640, 480, 30, 2000}, // the floor
+	} {
+		if got := AutoKbps(tc.c, tc.w, tc.h, tc.fps); got != tc.want {
+			t.Errorf("AutoKbps(%s %dx%d@%d) = %d, want %d", tc.c.Name, tc.w, tc.h, tc.fps, got, tc.want)
+		}
+	}
+}

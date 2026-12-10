@@ -68,6 +68,9 @@ type Options struct {
 	// Rotate turns a monitor between landscape and portrait with the screen
 	// of the device showing it, where the compositor can resize it live.
 	Rotate bool
+	// FitViewer (with Rotate) also gives the monitor its viewer's resolution
+	// (up to fitMaxLong), and with AutoScale a scale that keeps text readable.
+	FitViewer, AutoScale bool
 
 	TLS      bool // serve HTTPS with smon's own certificate (see tls.go)
 	QR       bool // print the viewer URL as a QR code too, on a terminal
@@ -98,7 +101,7 @@ func Serve(d *display.Display, addr string, kbps int, opts Options) error {
 		token: token, codec: vc, kbps: kbps, kbd: opts.Keyboard,
 		mons:       map[int]*monitor{1: first},
 		newMonitor: opts.NewMonitor, closeMonitor: opts.CloseMonitor,
-		rotate: opts.Rotate,
+		rotate: opts.Rotate, fit: opts.FitViewer, autoScale: opts.AutoScale,
 	}
 	if s.closeMonitor == nil {
 		s.closeMonitor = (*display.Display).Close
@@ -187,15 +190,17 @@ func (s *webServer) closeAll() {
 
 // webServer holds what the HTTP handlers share for one Serve run.
 type webServer struct {
-	token  string
-	caDER  []byte // smon's CA certificate, served at /ca.crt; nil without TLS
-	page   []byte
-	codec  videoCodec // what the video tracks carry
-	kbps   int
-	rotate bool                                              // monitors follow their viewer's orientation (Options.Rotate)
-	audio  webrtc.TrackLocal                                 // shared by every monitor; nil: no sound
-	kbd    *touch.Keyboard                                   // shared: keys go to the focused window
-	newPC  func() (*webrtc.PeerConnection, *bweProbe, error) // set before serving
+	token     string
+	caDER     []byte // smon's CA certificate, served at /ca.crt; nil without TLS
+	page      []byte
+	codec     videoCodec // what the video tracks carry
+	kbps      int
+	rotate    bool                                              // monitors follow their viewer's orientation (Options.Rotate)
+	fit       bool                                              // and its resolution (Options.FitViewer)
+	autoScale bool                                              // and pick its scale (Options.AutoScale)
+	audio     webrtc.TrackLocal                                 // shared by every monitor; nil: no sound
+	kbd       *touch.Keyboard                                   // shared: keys go to the focused window
+	newPC     func() (*webrtc.PeerConnection, *bweProbe, error) // set before serving
 
 	alloc        *allocator
 	newMonitor   func(n int, portrait bool) (*display.Display, *touch.Touch, *touch.Pen, error)
@@ -328,7 +333,7 @@ func (s *webServer) handleOffer(w http.ResponseWriter, r *http.Request) {
 	hooks := m.peer
 	hooks.join = func() { s.alloc.join(n, cid) }
 	hooks.leave = func() { s.alloc.leave(n, cid) }
-	hooks.orient = func(portrait bool) { s.orient(n, cid, portrait) }
+	hooks.orient = func(o orientMsg) { s.orient(n, cid, o) }
 	answer, err := answerOffer(s.newPC, m.tracks(s.audio), offer, m.input, hooks)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -374,8 +379,8 @@ func (s *webServer) handleWS(w http.ResponseWriter, r *http.Request) {
 			}
 			if bytes.Equal(msg, wsKeyRequest) { // the client's decoder lost sync
 				m.peer.keyframe()
-			} else if portrait, ok := parseOrient(msg); ok {
-				s.orient(1, cid, portrait)
+			} else if o, ok := parseOrient(msg); ok {
+				s.orient(1, cid, o)
 			} else if m.input.enabled() {
 				m.input.handle(owner, msg)
 			}
@@ -525,8 +530,8 @@ type peerHooks struct {
 	abr      *rateCtl     // nil: fixed bitrate
 	stats    *statsSource // nil: no stats for the viewer
 
-	join, leave func()              // the viewer connected, and went away; nil: no-op
-	orient      func(portrait bool) // the viewer's screen turned (or connected); nil: ignored
+	join, leave func()          // the viewer connected, and went away; nil: no-op
+	orient      func(orientMsg) // the viewer's screen turned (or connected); nil: ignored
 }
 
 // answerOffer creates a peer connection for one viewer, sending tracks, and
@@ -557,8 +562,8 @@ func answerOffer(newPC func() (*webrtc.PeerConnection, *bweProbe, error), tracks
 			}
 			if hooks.orient != nil {
 				dc.OnMessage(func(m webrtc.DataChannelMessage) {
-					if portrait, ok := parseOrient(m.Data); ok {
-						hooks.orient(portrait)
+					if o, ok := parseOrient(m.Data); ok {
+						hooks.orient(o)
 					}
 				})
 			}

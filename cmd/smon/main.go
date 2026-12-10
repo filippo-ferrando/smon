@@ -29,8 +29,11 @@ func main() {
 	closeOnSignal() // before any output exists: Ctrl-C at the share picker too
 	o := parseArgs(os.Args[1:])
 	logx.SetVerbose(o.verbose || logx.Verbose())
+	if o.cmd == "doctor" {
+		os.Exit(doctor(o))
+	}
 	if o.cmd == "list" {
-		if err := cast.List(); err != nil {
+		if err := cast.List(o.json); err != nil {
 			logx.Fatal(err)
 		}
 		return
@@ -55,6 +58,7 @@ func main() {
 			logx.Warnf("cast", "-codec %s: the TV's browser may not decode it; use -codec h264 if the picture stays black", codec.Name)
 		}
 	}
+	fit := autoSettings(&o, codec)
 	comp, err := compositor.Detect(o.compositor)
 	if err != nil {
 		logx.Fatal(err)
@@ -96,7 +100,10 @@ func main() {
 		d.AtClose(kbd.Close)
 		logx.OKf("keyboard", "keyboard input enabled: viewers can type into the desktop")
 	}
-	opts := web.Options{Touch: tch, Pen: pen, Keyboard: kbd, Audio: snd, Rotate: o.rotate && o.mode == "extend", TLS: o.tls, QR: o.qr, NewToken: o.newToken}
+	opts := web.Options{
+		Touch: tch, Pen: pen, Keyboard: kbd, Audio: snd, Rotate: o.rotate && o.mode == "extend", TLS: o.tls, QR: o.qr, NewToken: o.newToken,
+		FitViewer: fit, AutoScale: !o.set["scale"],
+	}
 	if o.monitors > 1 {
 		opts.Monitors = o.monitors
 		opts.NewMonitor = func(n int, portrait bool) (*display.Display, *touch.Touch, *touch.Pen, error) {
@@ -119,6 +126,42 @@ func main() {
 	if err != nil {
 		logx.Fatal(err)
 	}
+}
+
+// autoSettings fills in the frame rate and bitrate the command line left out,
+// for the lowest latency at the best quality this machine and receiver
+// allow, and reports whether web monitors take their viewer's size.
+//   - size: a web or usb monitor in extend mode follows its viewer's screen;
+//     Miracast takes the TV's best mode (see cast); else -w x -h.
+//   - frame rate: 60 when the encoder needs at most half a 60 fps frame
+//     (8 ms) at the largest size it will encode, so it adds no queueing;
+//     30 for buffered TV players, where it buys nothing.
+//   - bitrate: 0, which the pipelines turn into gst.AutoKbps for the size
+//     they encode (and web's adaptive bitrate takes as its ceiling).
+func autoSettings(o *options, codec *gst.Codec) (fit bool) {
+	fit = (o.cmd == "web" || o.cmd == "usb") && o.mode == "extend" && o.rotate &&
+		!o.set["w"] && !o.set["h"] && !o.portrait
+	if !o.set["kbps"] {
+		o.kbps = 0
+	}
+	if o.set["fps"] {
+		return fit
+	}
+	o.fps = 30
+	if o.cmd == "cast" && cast.Buffered(o.target) {
+		return fit
+	}
+	w, h := o.width, o.height
+	if fit {
+		w, h = 2560, 1600 // the largest a viewer can ask for (web.fitMaxLong)
+	}
+	if enc, t := gst.FrameTime(codec, w, h, 60, gst.AutoKbps(codec, w, h, 60)); t > 0 && t <= 8*time.Millisecond {
+		o.fps = 60
+		logx.Infof("auto", "60 fps: %s encodes %dx%d in %.1f ms (-fps to choose)", enc, w, h, float64(t.Microseconds())/1000)
+	} else if t > 0 {
+		logx.Infof("auto", "30 fps: %s needs %.1f ms per %dx%d frame, too slow for 60 (-fps to choose)", enc, float64(t.Microseconds())/1000, w, h)
+	}
+	return fit
 }
 
 // newMonitor makes smon's monitor n for a viewer: like monitor 1, upright

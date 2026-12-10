@@ -114,7 +114,8 @@ smon drives Wi-Fi Direct through NetworkManager, so you need a Wi-Fi card that e
   out 1:1 without scaling.
 - Sinks that wait for the source to call (Samsung 2024+, some LG) are dialled after 4 s.
 - With firewalld, the Wi-Fi Direct link is put in the `trusted` zone while it lasts; with ufw,
-  run `sudo ufw allow 7236/tcp`.
+  run `sudo ufw allow 7236/tcp`. `smon doctor` checks the
+  rest of the setup.
 - Miracast is H.264 only: `-codec` must stay `h264`.
 - Audio is AAC inside the MPEG-TS, sent when the sink advertises AAC and audio is on.
 - The sink connects back to smon on **TCP 7236**. Open it in your firewall.

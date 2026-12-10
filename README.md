@@ -131,7 +131,8 @@ runs skip the picker.
 ```text
 smon web  [flags]           stream to a browser (WebRTC)
 smon usb  [flags]           stream to an Android tablet over USB (adb)
-smon list                   discover Miracast, AirPlay, Google Cast and DLNA receivers
+smon list [-json]           find every receiver in reach, lowest latency first, with the command for each
+smon doctor [-json]         check what works on this machine, and how to fix the rest
 smon cast [flags] <target>  cast to miracast:<name|mac>, airplay:<name|host:port>, webos:<tv-ip>,
                             samsung:<tv-ip>, adb:<ip[:port]>, dlna:<name|ip>,
                             chromecast:<name|ip>, roku:<ip>,
@@ -141,12 +142,12 @@ smon cast [flags] <target>  cast to miracast:<name|mac>, airplay:<name|host:port
 | Flag | Default | Description |
 | --- | --- | --- |
 | `-mode extend\|mirror` | `extend` | New virtual monitor, or duplicate an existing screen |
-| `-w`, `-h` | `1920`, `1080` | Output size (`-h` is height, not help) |
-| `-fps` | `30` | Frame rate |
-| `-kbps` | `8000` | Video bitrate (the ceiling when adaptive bitrate is on) |
+| `-w`, `-h` | auto | Output size (`-h` is height, not help). Default: `web`/`usb` in extend mode follow the viewer's screen (up to 2560 px), Miracast takes the TV's best mode, others 1920x1080 |
+| `-fps` | auto | Frame rate. Default: 60 when the encoder has time to spare (≤ 8 ms a frame), else 30 |
+| `-kbps` | auto | Video bitrate ceiling. Default: from size, frame rate and codec (8 Mbps at 1080p30 H.264) |
 | `-pos right\|left\|above\|below` | layout | Initial placement of the virtual output |
 | `-addr` | `:8080` | Listen address, TCP and UDP (`usb` uses only the port) |
-| `-scale` | `1` | Output scale, for example `2` on a high-DPI tablet |
+| `-scale` | auto | Output scale. Default: `web`/`usb` pick it from the viewer's pixel density, keeping at least 1280 logical pixels |
 | `-portrait` | off | Upright monitor (swaps `-w` and `-h`) |
 | `-rotate` | on | `web` and `usb`: the monitor turns with the device showing it |
 | `-monitors` | `1` | `web` only: up to this many monitors, one per device that connects |
@@ -167,7 +168,8 @@ smon web -monitors 3                  # a monitor for each device that connects
 smon web -codec h265                  # less bandwidth on a busy Wi-Fi
 smon web -mode mirror                 # duplicate a screen in the browser
 smon usb -input                       # Android tablet over USB, with touch
-smon list                             # find Miracast, AirPlay, Cast and DLNA receivers
+smon list                             # every receiver in reach, with the command to use it
+smon doctor                           # what works here, and how to fix the rest
 smon cast miracast:"Living Room TV"   # cast to a Miracast sink
 smon cast webos:192.168.1.50          # LG TV: press Allow on the TV the first time
 smon cast srt://:9000                 # then: ffplay srt://<this-host>:9000

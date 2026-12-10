@@ -94,6 +94,13 @@ func newRateCtl(set func(kbps int), maxKbps int) *rateCtl {
 	return &rateCtl{set: set, max: maxKbps, min: min(max(maxKbps/10, 300), maxKbps), cur: maxKbps, viewers: map[*bweProbe]struct{}{}, done: make(chan struct{})}
 }
 
+// setMax changes the ceiling (the monitor changed size), and starts there.
+func (r *rateCtl) setMax(kbps int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.max, r.min, r.cur = kbps, min(max(kbps/10, 300), kbps), kbps
+}
+
 // current returns the encoder bitrate now, and the most it may climb to.
 func (r *rateCtl) current() (cur, maxKbps int) {
 	r.mu.Lock()

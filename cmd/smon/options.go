@@ -11,7 +11,8 @@ import (
 const usage = `usage:
   smon web  [flags]           stream to a browser (WebRTC)
   smon usb  [flags]           stream to an Android tablet over USB (adb)
-  smon list                   discover Miracast, AirPlay, Google Cast and DLNA receivers
+  smon list [-json]           discover Miracast, AirPlay, Google Cast and DLNA receivers
+  smon doctor [-json]         check what works on this machine, and how to fix the rest
   smon cast [flags] <target>  cast to a receiver from 'smon list', webos:<tv-ip>,
                               samsung:<tv-ip>, adb:<ip[:port]>, roku:<ip>,
                               or an srt://, rtsp:// or rtmp:// URL
@@ -41,6 +42,9 @@ type options struct {
 	qr         bool
 	newToken   bool
 	verbose    bool
+	json       bool
+
+	set map[string]bool // the flags given on the command line; the rest smon picks
 }
 
 // parseArgs parses args (os.Args without the program name). It exits with
@@ -53,11 +57,11 @@ func parseArgs(args []string) options {
 	o := options{cmd: args[0]}
 	fs := flag.NewFlagSet(o.cmd, flag.ExitOnError)
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, usage); fs.PrintDefaults() }
-	fs.IntVar(&o.width, "w", 1920, "width")
-	fs.IntVar(&o.height, "h", 1080, "height")
-	fs.IntVar(&o.fps, "fps", 30, "frame rate")
-	fs.IntVar(&o.kbps, "kbps", 8000, "video bitrate")
-	fs.Float64Var(&o.scale, "scale", 1, "extend: output scale; 2 makes everything twice as big, for a high-DPI tablet")
+	fs.IntVar(&o.width, "w", 1920, "width (default: web/usb extend: the viewer's screen; miracast: the TV's best mode)")
+	fs.IntVar(&o.height, "h", 1080, "height (default: as -w)")
+	fs.IntVar(&o.fps, "fps", 30, "frame rate (default: 60 when the encoder has time to spare, else 30)")
+	fs.IntVar(&o.kbps, "kbps", 0, "video bitrate ceiling (default: from the size, frame rate and codec)")
+	fs.Float64Var(&o.scale, "scale", 1, "extend: output scale; 2 makes everything twice as big (default: web/usb: from the viewer's screen density)")
 	fs.IntVar(&o.monitors, "monitors", 1, "web, extend: up to this many monitors, one per device that connects (1: every device shows the same monitor)")
 	fs.BoolVar(&o.portrait, "portrait", false, "extend: portrait monitor (swaps -w and -h), for a tablet held upright")
 	fs.BoolVar(&o.rotate, "rotate", true, "web/usb, extend: the monitor turns between landscape and portrait with the device showing it (umbriel; Hyprland and Sway untested)")
@@ -72,8 +76,11 @@ func parseArgs(args []string) options {
 	fs.BoolVar(&o.tls, "tls", false, "web: serve the viewer over HTTPS with smon's own certificate; install it on the device once (see the docs) for app install and keeping the screen awake")
 	fs.BoolVar(&o.qr, "qr", true, "web: also print the viewer URL as a QR code")
 	fs.BoolVar(&o.newToken, "new-token", false, "web/usb: replace the saved access token, so old URLs stop working")
+	fs.BoolVar(&o.json, "json", false, "doctor, list: print JSON (for scripts and smon-tray)")
 	fs.BoolVar(&o.verbose, "v", false, "verbose: also log detail such as bitrate changes, encoder benchmarks and viewer connection states (or set SMON_DEBUG=1)")
 	_ = fs.Parse(args[1:]) // ExitOnError: never returns an error
+	o.set = map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { o.set[f.Name] = true })
 
 	if o.scale < 0.25 || o.scale > 4 {
 		logx.Usagef("bad -scale %g (0.25 to 4)", o.scale)
@@ -91,7 +98,7 @@ func parseArgs(args []string) options {
 		o.width, o.height = o.height, o.width
 	}
 	switch o.cmd {
-	case "list", "web", "usb":
+	case "list", "doctor", "web", "usb":
 	case "cast":
 		if fs.NArg() != 1 {
 			fs.Usage()
