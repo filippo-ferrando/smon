@@ -15,7 +15,8 @@ everywhere. The output, placement, scale and input mapping are what each backend
 | Share picker | umbriel share picker | hyprland-share-picker | xdg-desktop-portal-wlr chooser | xdg-desktop-portal-wlr chooser | Plasma's share dialog | GNOME's share dialog |
 | Touch and pen mapping | All touchscreens / tablets | Only smon's devices (with a fallback) | Only smon's devices | `rc.xml` rules you add: smon's touchscreen, every tablet | Only smon's devices | Only smon's devices |
 
-Every feature works on all six, with the differences listed here. labwc needs a
+Every feature works on all six, with the differences listed here. X11 is supported too, with
+its own [section](#x11). labwc needs a
 [one-time setup](#setup-on-labwc) in `rc.xml`.
 
 > **Note:** the Sway, labwc, KDE Plasma and GNOME backends were written from the compositors' sources
@@ -271,6 +272,44 @@ to remember the choice so later runs skip the dialog.
 the pen, `org.gnome.desktop.peripherals.tablet`) settings at the path of smon's own device ids
 (`1209:5340`, `1209:5341`; later monitors have their own), naming the virtual monitor. The
 settings apply only to smon's devices, and smon resets them on exit.
+
+## X11
+
+Any X11 session (`$XDG_SESSION_TYPE=x11`, or `$DISPLAY` without `$WAYLAND_DISPLAY`), or
+`-compositor x11`. Needs `xrandr`, `xinput` for `-input`, and GStreamer's `ximagesrc`
+(gst-plugins-good). X has no ScreenCast portal for a monitor smon makes, so smon captures the
+screen itself with `ximagesrc`; there is no share picker.
+
+### Mirror on X11
+
+`-mode mirror` duplicates the primary screen. It works with any X server and window manager.
+
+### Virtual output on X11 (experimental)
+
+`-mode extend` takes one of two routes:
+
+- **A VIRTUAL head**, when `xrandr` lists a disconnected `VIRTUAL1` (the intel driver, or
+  modesetting with `Option "VirtualHeads" "1"` in the `Device` section of `xorg.conf`): smon
+  gives it a mode with `xrandr --newmode`/`--addmode` and turns it on beside the primary screen.
+  It behaves like a plugged-in monitor. This is the better route.
+- **Otherwise, a RandR monitor** on new screen area: smon grows the screen with `xrandr --fb` and
+  declares `SMON-<n>` there with `xrandr --setmonitor`. Window managers that follow RandR
+  monitors (most current ones) treat it as a screen. Only `-pos right` and `below` work,
+  because X coordinates start at 0.
+
+On exit smon turns the head off and removes its mode, or deletes the monitor and shrinks the
+screen back. A crashed run's leftovers are removed on the next start.
+
+### Scale and placement on X11
+
+X11 has no per-monitor scale: `-scale` is ignored (set the desktop's DPI instead), and the web
+viewer's automatic scale does not apply. `-pos` places the output relative to the primary screen.
+
+### Touch input on X11
+
+`-input` sets the `Coordinate Transformation Matrix` of smon's touchscreen and pen with
+`xinput`, which confines them to the monitor (this works for RandR monitors too, unlike
+`xinput map-to-output`).
 
 ## Other compositors
 

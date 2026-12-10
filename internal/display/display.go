@@ -1,6 +1,6 @@
 // Package display captures a screen through the xdg-desktop-portal
-// ScreenCast interface: a new virtual output (extend) or an existing one
-// (mirror), and encodes it to H.264.
+// ScreenCast interface (or directly, on X11): a new virtual output (extend)
+// or an existing one (mirror), and encodes it.
 package display
 
 import (
@@ -32,15 +32,16 @@ type Display struct {
 	Codec      *gst.Codec // what Pipeline encodes; nil is H.264
 	virtual    bool
 	comp       compositor.Compositor
-	want       string                // extend: the virtual output's name ("" until the portal names it)
-	portalOut  bool                  // extend: the portal creates the output (compositor.PortalOutput)
-	spec       compositor.OutputSpec // extend: what was asked for, for a portal-made output
-	before     []compositor.Output   // extend, portal-made: the outputs before it existed
-	output     string                // captured output name (the virtual one, or the mirrored screen)
-	touch      *touch.Touch          // virtual touchscreen, if input is enabled
-	pen        *touch.Pen            // virtual pen tablet, if input is enabled
-	cleanup    []func()              // extra teardown, run by Close
-	outMu      sync.Mutex            // output and want, once settle may set them
+	direct     compositor.DirectCapture // captured without the portal (X11); nil: portal
+	want       string                   // extend: the virtual output's name ("" until the portal names it)
+	portalOut  bool                     // extend: the portal creates the output (compositor.PortalOutput)
+	spec       compositor.OutputSpec    // extend: what was asked for, for a portal-made output
+	before     []compositor.Output      // extend, portal-made: the outputs before it existed
+	output     string                   // captured output name (the virtual one, or the mirrored screen)
+	touch      *touch.Touch             // virtual touchscreen, if input is enabled
+	pen        *touch.Pen               // virtual pen tablet, if input is enabled
+	cleanup    []func()                 // extra teardown, run by Close
+	outMu      sync.Mutex               // output and want, once settle may set them
 	settleOnce sync.Once
 	done       chan struct{} // stops the layout watcher
 	node       uint32
@@ -86,6 +87,13 @@ func New(comp compositor.Compositor, spec compositor.OutputSpec, mode string, n 
 	default:
 		return nil, fmt.Errorf("bad -mode %q (extend|mirror)", mode)
 	}
+	if dc, ok := comp.(compositor.DirectCapture); ok {
+		if err := d.startDirect(mode, dc); err != nil {
+			d.Close()
+			return nil, err
+		}
+		return d, nil
+	}
 	if _, err := os.Stat(d.tokenPath(mode)); err != nil {
 		switch comp.Name() {
 		case "hyprland":
@@ -102,6 +110,33 @@ func New(comp compositor.Compositor, spec compositor.OutputSpec, mode string, n 
 		return nil, err
 	}
 	return d, nil
+}
+
+// startDirect sets up capture without the portal: the virtual output in
+// extend mode, else the primary screen, at its size.
+func (d *Display) startDirect(mode string, dc compositor.DirectCapture) error {
+	d.direct = dc
+	if mode == "extend" {
+		d.output = d.want
+		logx.OKf("display", "streaming %s (%dx%d)", d.output, d.W, d.H)
+		return nil
+	}
+	name, err := dc.Primary()
+	if err != nil {
+		return err
+	}
+	outs, err := d.comp.Outputs()
+	if err != nil {
+		return err
+	}
+	for _, o := range outs {
+		if o.Name == name {
+			d.W, d.H = o.Logical.Width&^1, o.Logical.Height&^1 // encoders want even sizes
+		}
+	}
+	d.output = name
+	logx.OKf("display", "mirroring %s (%dx%d), the primary screen", name, d.W, d.H)
+	return nil
 }
 
 // Close stops everything the display started, in reverse order, and removes
@@ -430,10 +465,7 @@ const encoderTrial = 10 * time.Second
 // running tail. kbps 0 picks the bitrate for the size (gst.AutoKbps). It runs in this process so callers can force keyframes and
 // change the bitrate while it plays.
 func (d *Display) Pipeline(kbps, w, h, fps, gop int, tail string) (*gst.Pipeline, error) {
-	// pipewiresrc takes its own copy of the portal fd; ours is closed once the
-	// pipeline is down, so every pipeline (one per Miracast session) starts
-	// from the open original.
-	fd, err := unix.FcntlInt(d.fd.Fd(), unix.F_DUPFD_CLOEXEC, 3)
+	src, closeSrc, err := d.source()
 	if err != nil {
 		return nil, err
 	}
@@ -442,15 +474,11 @@ func (d *Display) Pipeline(kbps, w, h, fps, gop int, tail string) (*gst.Pipeline
 		kbps = gst.AutoKbps(codec, w, h, fps)
 	}
 	enc, encName := gst.Encoder(codec, w, h, fps, kbps, gop)
-	src := fmt.Sprintf("pipewiresrc fd=%d path=%d keepalive-time=%d always-copy=true do-timestamp=true", fd, d.node, 1000/d.FPS)
-	if d.capsSized() { // the virtual monitor becomes whatever size we ask for
-		src += fmt.Sprintf(" ! video/x-raw,width=%d,height=%d", d.W, d.H)
-	}
 	p := fmt.Sprintf("%s ! %s ! %s ! %s", src, enc, codec.Encoded(), tail)
 	g, err := gst.Start(p)
 	if err != nil {
 		gst.ForgetEncoder(codec, w, h) // maybe a saved encoder that no longer works
-		unix.Close(fd)
+		closeSrc()
 		return nil, err
 	}
 	g.Encoder = encName
@@ -462,10 +490,31 @@ func (d *Display) Pipeline(kbps, w, h, fps, gop int, tail string) (*gst.Pipeline
 		if err := g.Wait(); err != nil && time.Since(started) < encoderTrial {
 			gst.ForgetEncoder(codec, w, h)
 		}
-		unix.Close(fd)
+		closeSrc()
 	}()
 	d.AtClose(g.Stop) // Ctrl-C: stop capturing before the output and portal go away
 	return g, nil
+}
+
+// source is the capture elements a pipeline starts with, and what to close
+// once that pipeline is down.
+func (d *Display) source() (string, func(), error) {
+	if d.direct != nil {
+		src, err := d.direct.Source(d.Output(), d.FPS)
+		return src, func() {}, err
+	}
+	// pipewiresrc takes its own copy of the portal fd; ours is closed once the
+	// pipeline is down, so every pipeline (one per Miracast session) starts
+	// from the open original.
+	fd, err := unix.FcntlInt(d.fd.Fd(), unix.F_DUPFD_CLOEXEC, 3)
+	if err != nil {
+		return "", nil, err
+	}
+	src := fmt.Sprintf("pipewiresrc fd=%d path=%d keepalive-time=%d always-copy=true do-timestamp=true", fd, d.node, 1000/d.FPS)
+	if d.capsSized() { // the virtual monitor becomes whatever size we ask for
+		src += fmt.Sprintf(" ! video/x-raw,width=%d,height=%d", d.W, d.H)
+	}
+	return src, func() { unix.Close(fd) }, nil
 }
 
 // codec is what the display encodes to.

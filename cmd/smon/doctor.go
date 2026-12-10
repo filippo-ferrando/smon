@@ -82,7 +82,7 @@ func doctor(o options) int {
 // portalBackend and tool are what each compositor backend needs.
 var (
 	portalBackend = map[string]string{"umbriel": "umbriel", "hyprland": "hyprland", "sway": "wlr", "labwc": "wlr", "kde": "kde", "gnome": "gnome"}
-	compTool      = map[string]string{"umbriel": "umbriel", "hyprland": "hyprctl", "sway": "swaymsg", "labwc": "wlr-randr", "kde": "kscreen-doctor"}
+	compTool      = map[string]string{"umbriel": "umbriel", "hyprland": "hyprctl", "sway": "swaymsg", "labwc": "wlr-randr", "kde": "kscreen-doctor", "x11": "xrandr"}
 )
 
 func checkDesktop(r *report, o options) {
@@ -106,7 +106,15 @@ func checkDesktop(r *report, o options) {
 			r.add(g, "screen-share portal", "ok", "xdg-desktop-portal-"+b, "")
 		}
 	}
-	if bus, err := dbus.SessionBus(); err != nil {
+	if name == "x11" {
+		if !gst.HasElement("ximagesrc") {
+			r.add(g, "ximagesrc", "fail", "GStreamer element missing: no X11 capture", "install gst-plugins-good")
+		}
+		if _, err := exec.LookPath("xinput"); err != nil {
+			r.add(g, "xinput", "warn", "not installed: -input can't be mapped to the monitor", "install xorg-xinput")
+		}
+		r.add(g, "extend on X11", "ok", "experimental: a VIRTUAL head if the driver has one, else a RandR monitor on extra screen area", "")
+	} else if bus, err := dbus.SessionBus(); err != nil {
 		r.add(g, "session D-Bus", "fail", err.Error(), "")
 	} else {
 		v, err := bus.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop").

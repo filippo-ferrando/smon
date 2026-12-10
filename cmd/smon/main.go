@@ -102,7 +102,7 @@ func main() {
 	}
 	opts := web.Options{
 		Touch: tch, Pen: pen, Keyboard: kbd, Audio: snd, Rotate: o.rotate && o.mode == "extend", TLS: o.tls, QR: o.qr, NewToken: o.newToken,
-		FitViewer: fit, AutoScale: !o.set["scale"],
+		FitViewer: fit, AutoScale: !o.set["scale"] && comp.Name() != "x11", // X11 has no per-monitor scale
 	}
 	if o.monitors > 1 {
 		opts.Monitors = o.monitors

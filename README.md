@@ -74,9 +74,10 @@
 | [labwc](docs/compositors.md#labwc) | Supported, untested on hardware | 0.7.1 or newer, needs `xdg-desktop-portal-wlr`, `wlr-randr` and a [one-time rc.xml setup](docs/compositors.md#setup-on-labwc) |
 | [KDE Plasma](docs/compositors.md#kde-plasma) | Supported, untested on hardware | Plasma 6, needs `xdg-desktop-portal-kde`; 6.8+ to choose the size |
 | [GNOME](docs/compositors.md#gnome) | Supported, untested on hardware | Needs `xdg-desktop-portal-gnome` |
+| [X11](docs/compositors.md#x11) | Mirror; extend experimental; untested on hardware | Needs `xrandr`, `xinput` and `ximagesrc`; extend is best with a `VIRTUAL` head |
 | Others | Planned | See [Adding a compositor](docs/architecture.md#adding-a-compositor) |
 
-smon picks the compositor automatically. Use `-compositor umbriel|hyprland|sway|labwc|kde|gnome` to override.
+smon picks the compositor automatically. Use `-compositor umbriel|hyprland|sway|labwc|kde|gnome|x11` to override.
 
 ### Receivers
 
@@ -158,7 +159,7 @@ smon cast [flags] <target>  cast to miracast:<name|mac>, airplay:<name|host:port
 | `-new-token` | off | Replace the saved access token (old links stop working) |
 | `-audio` | `true` | Add the *Second Monitor (smon)* sound output |
 | `-aosp` | off | `cast miracast:` only: fix for Android-based sinks (TV boxes, projectors) that connect but stay black |
-| `-compositor umbriel\|hyprland\|sway\|labwc\|kde\|gnome` | detected | Force a compositor backend |
+| `-compositor umbriel\|hyprland\|sway\|labwc\|kde\|gnome\|x11` | detected | Force a compositor backend |
 
 Some examples:
 

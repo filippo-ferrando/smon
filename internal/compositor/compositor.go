@@ -104,6 +104,16 @@ type CapsSizedOutput interface {
 	CapsSized() bool
 }
 
+// DirectCapture is implemented by compositors whose screens smon captures
+// without the ScreenCast portal (X11).
+type DirectCapture interface {
+	// Source returns the GStreamer source elements that capture output
+	// name, at fps, in raw video.
+	Source(name string, fps int) (string, error)
+	// Primary is the output mirror mode duplicates.
+	Primary() (string, error)
+}
+
 // Output is one monitor and where it sits in the layout, in logical pixels.
 type Output struct {
 	Name     string
@@ -113,7 +123,7 @@ type Output struct {
 }
 
 // Detect picks the backend: the -compositor flag if given, else the one the
-// session runs (Hyprland, Sway, labwc, KDE Plasma, GNOME), else umbriel when it is installed.
+// session runs (X11, Hyprland, Sway, labwc, KDE Plasma, GNOME), else umbriel when it is installed.
 func Detect(flag string) (Compositor, error) {
 	switch flag {
 	case "umbriel":
@@ -128,11 +138,15 @@ func Detect(flag string) (Compositor, error) {
 		return &kde{}, nil
 	case "gnome":
 		return &gnome{}, nil
+	case "x11":
+		return &x11{}, nil
 	case "":
 	default:
-		return nil, fmt.Errorf("bad -compositor %q (umbriel|hyprland|sway|labwc|kde|gnome)", flag)
+		return nil, fmt.Errorf("bad -compositor %q (umbriel|hyprland|sway|labwc|kde|gnome|x11)", flag)
 	}
 	switch {
+	case os.Getenv("XDG_SESSION_TYPE") == "x11", os.Getenv("DISPLAY") != "" && os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("XDG_SESSION_TYPE") != "wayland":
+		return &x11{}, nil
 	case os.Getenv("HYPRLAND_INSTANCE_SIGNATURE") != "":
 		return &hyprland{}, nil
 	case os.Getenv("SWAYSOCK") != "":
