@@ -9,7 +9,7 @@
 
 <p align="center">
   smon adds a virtual monitor to your Wayland desktop and streams it to the screen you
-  already have nearby. Open a URL in a browser, or cast to a Miracast, AirPlay or webOS
+  already have nearby. Open a URL in a browser, or cast to a Miracast, AirPlay, Google Cast, DLNA or webOS
   receiver, and that device joins your desktop: drag windows onto it, play sound
   on it, and with <code>-input</code>, control it by touch and pen.
 </p>
@@ -87,6 +87,12 @@ smon picks the compositor automatically. Use `-compositor umbriel|hyprland|sway|
 | Miracast sinks | `smon cast miracast:…` | Wi-Fi Direct, MPEG-TS/RTP | H.264 | AAC | No |
 | Open AirPlay receivers | `smon cast airplay:…` | AirPlay mirroring | H.264 | No | No |
 | LG webOS TVs | `smon cast webos:…` | TV browser on the WebRTC page | H.264 | Opus | No |
+| Samsung Tizen TVs | `smon cast samsung:…` | TV browser on the WebRTC page | H.264 | Opus | No |
+| Fire TV, Android TV (network adb) | `smon cast adb:…` | Device browser on the WebRTC page | H.264 | Opus | No |
+| DLNA/UPnP TVs | `smon cast dlna:…` | MPEG-TS over HTTP | H.264 | AAC | No |
+| Chromecast, Google TV | `smon cast chromecast:…` | HLS (Default Media Receiver) | H.264 | AAC | No |
+| Roku | `smon cast roku:…` | HLS (Play on Roku) | H.264 | AAC | No |
+| OBS, VLC, ffplay, media servers | `smon cast srt://…` / `rtsp://…` / `rtmp://…` | SRT (MPEG-TS), RTSP push, RTMP | H.264 (+H.265 on SRT and RTSP, +AV1 on RTSP) | AAC | No |
 
 ## Quick start
 
@@ -125,8 +131,11 @@ runs skip the picker.
 ```text
 smon web  [flags]           stream to a browser (WebRTC)
 smon usb  [flags]           stream to an Android tablet over USB (adb)
-smon list                   discover Miracast and AirPlay receivers
-smon cast [flags] <target>  cast to miracast:<name|mac>, airplay:<name|host:port> or webos:<tv-ip>
+smon list                   discover Miracast, AirPlay, Google Cast and DLNA receivers
+smon cast [flags] <target>  cast to miracast:<name|mac>, airplay:<name|host:port>, webos:<tv-ip>,
+                            samsung:<tv-ip>, adb:<ip[:port]>, dlna:<name|ip>,
+                            chromecast:<name|ip>, roku:<ip>,
+                            or an srt://, rtsp:// or rtmp:// URL
 ```
 
 | Flag | Default | Description |
@@ -158,9 +167,10 @@ smon web -monitors 3                  # a monitor for each device that connects
 smon web -codec h265                  # less bandwidth on a busy Wi-Fi
 smon web -mode mirror                 # duplicate a screen in the browser
 smon usb -input                       # Android tablet over USB, with touch
-smon list                             # find Miracast and AirPlay receivers
+smon list                             # find Miracast, AirPlay, Cast and DLNA receivers
 smon cast miracast:"Living Room TV"   # cast to a Miracast sink
 smon cast webos:192.168.1.50          # LG TV: press Allow on the TV the first time
+smon cast srt://:9000                 # then: ffplay srt://<this-host>:9000
 smon web -w 2560 -h 1600 -fps 60 -pos left
 ```
 

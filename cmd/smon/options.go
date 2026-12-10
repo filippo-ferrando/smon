@@ -11,15 +11,17 @@ import (
 const usage = `usage:
   smon web  [flags]           stream to a browser (WebRTC)
   smon usb  [flags]           stream to an Android tablet over USB (adb)
-  smon list                   discover Miracast and AirPlay receivers
-  smon cast [flags] <target>  cast to a receiver from 'smon list', or webos:<tv-ip>
+  smon list                   discover Miracast, AirPlay, Google Cast and DLNA receivers
+  smon cast [flags] <target>  cast to a receiver from 'smon list', webos:<tv-ip>,
+                              samsung:<tv-ip>, adb:<ip[:port]>, roku:<ip>,
+                              or an srt://, rtsp:// or rtmp:// URL
 
 flags:`
 
 // options holds the parsed command line.
 type options struct {
 	cmd    string // web, usb, list or cast
-	target string // cast only: miracast:..., airplay:... or webos:...
+	target string // cast only: miracast:..., airplay:..., webos:... or a URL
 
 	width, height, fps, kbps int
 	monitors                 int
@@ -61,11 +63,11 @@ func parseArgs(args []string) options {
 	fs.BoolVar(&o.rotate, "rotate", true, "web/usb, extend: the monitor turns between landscape and portrait with the device showing it (umbriel; Hyprland and Sway untested)")
 	fs.StringVar(&o.pos, "pos", "", "extend: initial placement right|left|above|below (default: umbriel's saved display layout, the compositor's own placement elsewhere; on umbriel rearranging in the displays plugin always wins)")
 	fs.StringVar(&o.mode, "mode", "extend", "extend: new virtual monitor; mirror: duplicate an existing screen")
-	fs.StringVar(&o.addr, "addr", ":8080", "web/webos: listen address (TCP and UDP); usb: only the port is used")
+	fs.StringVar(&o.addr, "addr", ":8080", "web, TV browsers (webos, samsung, adb), dlna, chromecast, roku: listen address (TCP and UDP); usb: only the port is used")
 	fs.BoolVar(&o.input, "input", false, "web/usb: viewer touches and pen strokes control the shared screen (anyone with the URL can)")
 	fs.BoolVar(&o.keyboard, "keyboard", false, "web/usb: viewers can type into the desktop (anyone with the URL can)")
 	fs.StringVar(&o.compositor, "compositor", "", "umbriel|hyprland|sway|labwc|kde|gnome (default: detected from the session)")
-	fs.StringVar(&o.codec, "codec", "h264", "h264|h265|av1: h265 and av1 need less bandwidth for the same quality, but not every browser decodes them (miracast and airplay: h264 only)")
+	fs.StringVar(&o.codec, "codec", "h264", "h264|h265|av1: h265 and av1 need less bandwidth for the same quality, but not every browser decodes them (h264 only for miracast, airplay, dlna, chromecast, roku and rtmp; srt: no av1)")
 	fs.BoolVar(&o.audio, "audio", true, "add a \"Second Monitor (smon)\" sound output while streaming; what you play there reaches the receiver (not airplay)")
 	fs.BoolVar(&o.tls, "tls", false, "web: serve the viewer over HTTPS with smon's own certificate; install it on the device once (see the docs) for app install and keeping the screen awake")
 	fs.BoolVar(&o.qr, "qr", true, "web: also print the viewer URL as a QR code")

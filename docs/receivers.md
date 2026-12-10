@@ -1,6 +1,6 @@
 # Receivers
 
-smon can stream to five kinds of receiver. The browser viewer is the most capable (audio,
+smon can stream to eleven kinds of receiver. The browser viewer is the most capable (audio,
 touch, adaptive bitrate). The others cover devices where a browser is not practical.
 
 - [Browser (WebRTC)](#browser-webrtc)
@@ -10,6 +10,12 @@ touch, adaptive bitrate). The others cover devices where a browser is not practi
 - [Miracast](#miracast)
 - [AirPlay](#airplay)
 - [LG webOS](#lg-webos)
+- [Samsung Tizen](#samsung-tizen)
+- [Fire TV and Android TV](#fire-tv-and-android-tv)
+- [DLNA/UPnP](#dlnaupnp)
+- [Google Cast](#google-cast)
+- [Roku](#roku)
+- [SRT, RTSP and RTMP](#srt-rtsp-and-rtmp)
 - [Firewall](#firewall)
 
 ## Browser (WebRTC)
@@ -139,19 +145,115 @@ press **Allow** on the TV. The pairing key is stored in `~/.config/smon/webos-<i
 - The TV browser gets plain HTTP, and may not decode `-codec h265` or `av1`.
 - It uses the `-addr` port like `smon web`. See [Firewall](#firewall).
 
+## Samsung Tizen
+
+```sh
+smon cast samsung:<tv-ip>
+```
+
+smon opens the TV's own browser on the WebRTC viewer page through the remote-control API
+(port 8002, TVs from 2016 on). The first time, allow smon on the TV. The token is stored in
+`~/.config/smon/samsung-<ip>.token`.
+
+- If the TV refuses, check *Settings → General → External Device Manager → Device Connection
+  Manager* (access notification on, smon not denied).
+- Untested on real hardware so far: reports are welcome. Older Tizen browsers may lack WebRTC.
+- Like webOS: view-only, plain HTTP, the `-addr` port, H.264 recommended.
+
+## Fire TV and Android TV
+
+```sh
+smon cast adb:<ip>            # port 5555
+smon cast adb:<ip>:<port>
+```
+
+smon connects with network adb and opens the viewer page in the device's default browser
+(Silk on Fire TV). Turn on *Developer options → ADB debugging* (Fire TV) or *Network debugging*
+(Android TV), and accept the prompt on the screen the first time, then run smon again.
+
+- The device needs a browser. Google TV has none by default; install one first.
+- Like webOS: view-only, plain HTTP, the `-addr` port.
+
+## DLNA/UPnP
+
+```sh
+smon list                         # dlna:<name> entries
+smon cast dlna:<name|ip>
+```
+
+Most smart TVs (Samsung, Sony, Philips, Panasonic…) are DLNA renderers. smon serves the
+display as a live MPEG-TS over HTTP on the `-addr` port and tells the TV to play it.
+
+- TVs buffer such streams: expect 2 to 5 seconds of latency. Use it for video and slides, not
+  as a desktop.
+- H.264 and AAC only. The stream URL has a random path, valid for this run.
+- Ctrl-C stops playback on the TV.
+- Untested on real hardware so far. Renderers vary a lot: reports are welcome.
+
+## Google Cast
+
+```sh
+smon list                         # chromecast:<name> entries (needs avahi-daemon)
+smon cast chromecast:<name|ip>
+```
+
+smon starts Google's Default Media Receiver on the Chromecast, Google TV or Cast-enabled TV and
+plays an HLS stream that smon serves on the `-addr` port.
+
+- HLS uses 1-second segments: expect 3 to 6 seconds of latency.
+- H.264 and AAC only.
+- Ctrl-C stops the receiver app.
+- Untested on real hardware so far: reports are welcome.
+
+## Roku
+
+```sh
+smon cast roku:<ip>
+```
+
+Roku has no browser, so smon sends the same HLS stream as for Google Cast to Roku's built-in
+*Play on Roku* player, through the ECP API on port 8060.
+
+- If the Roku refuses, set *Settings → System → Advanced system settings → Control by mobile
+  apps → Network access* to *Default* or *Permissive*.
+- 3 to 6 seconds of latency; H.264 and AAC only. Ctrl-C returns the Roku to its home screen.
+- Untested on real hardware so far: reports are welcome.
+
+## SRT, RTSP and RTMP
+
+```sh
+smon cast srt://:9000                    # listen: players connect to smon
+smon cast srt://192.168.1.20:9000        # call a listening player or server
+smon cast rtsp://server:8554/smon        # publish to an RTSP server (MediaMTX, …)
+smon cast rtmp://server/live/<key>       # publish to an RTMP server or service
+```
+
+The URL goes to GStreamer unchanged, so its options work too (for example
+`srt://:9000?passphrase=…`). These targets reach OBS, VLC, ffplay, media servers and streaming
+services.
+
+- `srt://:<port>` with no host makes smon the listener: open `srt://<this-host>:<port>` in the
+  player. Add `?mode=…` to choose the mode yourself.
+- Codecs: SRT carries H.264 and H.265, RTSP all three, RTMP H.264 only.
+- Audio is AAC. The GOP is 1 second, because players can't ask for a keyframe.
+- Elements: `srtsink` and `rtmp2sink` come from gst-plugins-bad, `rtspclientsink` from
+  gst-rtsp-server (`gst-rtsp-server` on Arch).
+
 ## Firewall
 
 | Receiver | What to allow |
 | --- | --- |
-| Browser, webOS | The `-addr` port (default 8080), **TCP and UDP**. HTTP and WebRTC media share that port number. |
+| Browser, webOS, Samsung, adb | The `-addr` port (default 8080), **TCP and UDP**. HTTP and WebRTC media share that port number. |
 | USB | Nothing, smon listens on 127.0.0.1 only. |
 | Miracast | **TCP 7236** (the sink connects to smon). |
 | AirPlay | NTP from the receiver to a random UDP port. Allow that, or allow the receiver's IP. |
+| DLNA, Google Cast, Roku | The `-addr` port, **TCP** (the TV fetches the stream from smon). |
+| SRT listener (`srt://:<port>`) | That port, **UDP**. Caller mode, RTSP and RTMP connect out and need nothing. |
 
 With ufw, for example:
 
 ```sh
-sudo ufw allow 8080              # web and webOS (TCP and UDP)
+sudo ufw allow 8080              # web, TV browsers, DLNA, Cast, Roku
 sudo ufw allow 7236/tcp          # Miracast
 sudo ufw allow from <receiver-ip> # AirPlay
 ```

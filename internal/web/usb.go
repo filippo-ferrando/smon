@@ -62,8 +62,19 @@ func openOnTablet(d *display.Display, port int, token string) error {
 	d.AtClose(func() { _ = exec.Command("adb", "reverse", "--remove", p).Run() })
 	url := fmt.Sprintf("http://localhost:%d/?t=%s", port, token)
 	logx.Infof("usb", "opening %s on the tablet", url)
+	return ADBOpen("", url)
+}
+
+// ADBOpen opens url in the default browser of adb device serial ("" for the
+// only one, or the one ANDROID_SERIAL names).
+func ADBOpen(serial, url string) error {
+	var args []string
+	if serial != "" {
+		args = append(args, "-s", serial)
+	}
 	// adb shell joins its arguments into a remote shell command: quote the URL.
-	if out, err := exec.Command("adb", "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "'"+url+"'").CombinedOutput(); err != nil {
+	args = append(args, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "'"+url+"'")
+	if out, err := exec.Command("adb", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("adb am start: %w: %s", err, out)
 	}
 	return nil

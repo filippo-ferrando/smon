@@ -1,6 +1,7 @@
 // Command smon creates a virtual second monitor on umbriel, Hyprland, Sway or KDE Plasma and
 // streams it over WebRTC (browser), USB (Android, via adb), Miracast,
-// AirPlay or to an LG webOS TV.
+// AirPlay, TV browsers (webOS, Samsung, adb), DLNA, Google Cast, Roku, or
+// an SRT, RTSP or RTMP URL.
 package main
 
 import (
@@ -41,15 +42,17 @@ func main() {
 	if err != nil {
 		logx.Fatal(err)
 	}
-	if codec != gst.H264 {
-		if strings.HasPrefix(o.target, "miracast:") || strings.HasPrefix(o.target, "airplay:") {
-			logx.Usagef("-codec %s: Miracast and AirPlay receivers take H.264 only", codec.Name)
+	if o.cmd == "cast" {
+		if err := cast.Check(o.target, codec.Name); err != nil {
+			logx.Usagef("%v", err)
 		}
+	}
+	if codec != gst.H264 {
 		if err := codec.Check(); err != nil {
 			logx.Fatal(err)
 		}
-		if strings.HasPrefix(o.target, "webos:") {
-			logx.Warnf("webos", "-codec %s: the TV's browser may not decode it; use -codec h264 if the picture stays black", codec.Name)
+		if cast.Browser(o.target) {
+			logx.Warnf("cast", "-codec %s: the TV's browser may not decode it; use -codec h264 if the picture stays black", codec.Name)
 		}
 	}
 	comp, err := compositor.Detect(o.compositor)
@@ -182,12 +185,13 @@ func (o *displays) closeAll() {
 }
 
 // newAudio returns the audio output for this run, or nil for video only.
-// AirPlay mirroring carries no audio; Miracast sends AAC, everything else Opus.
+// AirPlay mirroring carries no audio; Miracast and URL targets send AAC,
+// everything else Opus.
 func newAudio(o options) *audio.Audio {
 	if !o.audio || strings.HasPrefix(o.target, "airplay:") {
 		return nil
 	}
-	return audio.New(!strings.HasPrefix(o.target, "miracast:"))
+	return audio.New(!cast.AAC(o.target))
 }
 
 // signals are Ctrl-C, SIGTERM and SIGHUP; the second one stops waiting for

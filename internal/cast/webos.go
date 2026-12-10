@@ -7,7 +7,6 @@ package cast
 import (
 	"crypto/tls"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"smon/internal/audio"
 	"smon/internal/config"
 	"smon/internal/display"
-	"smon/internal/web"
 
 	"github.com/gorilla/websocket"
 )
@@ -72,7 +70,7 @@ func webosRegister(ws *websocket.Conn, ip string) error {
 		switch m.Type {
 		case "registered":
 			if k, ok := m.Payload["client-key"].(string); ok && k != string(key) {
-				saveWebOSKey(keyFile, k)
+				saveKey(keyFile, k)
 			}
 			return nil
 		case "error":
@@ -85,15 +83,15 @@ func webosRegister(ws *websocket.Conn, ip string) error {
 	}
 }
 
-// saveWebOSKey keeps the TV's client key so later runs skip the prompt.
-// Failing only means the TV asks again, so it just warns.
-func saveWebOSKey(file, key string) {
+// saveKey keeps a TV's pairing key so later runs skip the prompt. Failing
+// only means the TV asks again, so it just warns.
+func saveKey(file, key string) {
 	err := os.MkdirAll(filepath.Dir(file), 0o700)
 	if err == nil {
 		err = os.WriteFile(file, []byte(key), 0o600)
 	}
 	if err != nil {
-		logx.Warnf("webos", "pairing key not saved: %v", err)
+		logx.Warnf("cast", "pairing key not saved: %v", err)
 	}
 }
 
@@ -128,17 +126,5 @@ func castWebOS(d *display.Display, ip string, kbps int, addr string, snd *audio.
 	if err := webosRegister(ws, ip); err != nil {
 		return err
 	}
-	// Our address as the TV sees it.
-	c, err := net.Dial("udp", ip+":3000") // no packets sent; just picks the route
-	if err != nil {
-		return err
-	}
-	local := c.LocalAddr().(*net.UDPAddr).IP.String()
-	_ = c.Close()
-
-	return web.Serve(d, addr, kbps, web.Options{Audio: snd, Ready: func(port int, token string) error { // view-only: no touch on a TV
-		url := fmt.Sprintf("http://%s:%d/?t=%s", local, port, token)
-		logx.Infof("webos", "opening %s on the TV", url)
-		return webosOpen(ws, url)
-	}})
+	return castBrowser(d, ip, kbps, addr, snd, "webos", func(url string) error { return webosOpen(ws, url) })
 }

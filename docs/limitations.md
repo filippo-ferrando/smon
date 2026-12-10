@@ -48,6 +48,9 @@ WebRTC viewers adapt the bitrate:
   smon doesn't implement.
 - **Miracast** negotiates 1920x1080p30 when the sink supports it, otherwise 1280x720p30. AAC
   audio is sent when the sink advertises it.
+- **DLNA, Google Cast and Roku** play a buffered stream (MPEG-TS or HLS): several seconds of
+  latency, H.264 and AAC only. These, and the Samsung and adb targets, have not been tested on
+  real hardware yet.
 - **Browser audio and video are not lip-synced** to each other. Both are low-latency, so the
   drift is small.
 - **Input** (touch, pen, keyboard) works only in the browser viewer (`web`, `usb`). The
@@ -55,7 +58,7 @@ WebRTC viewers adapt the bitrate:
 - **umbriel touch and pen mapping** applies to every touchscreen and tablet while smon runs with
   `-input`, and with several monitors only to SMON-1.
 - **H.265 and AV1** don't play in every browser; the viewer says so. Miracast and AirPlay are
-  H.264 only. AV1 needs `rtpav1pay` (gst-plugins-rs), and with the software encoder (aom)
+  H.264 only, and so are DLNA, Google Cast, Roku and RTMP; SRT carries H.264 and H.265. AV1 needs `rtpav1pay` (gst-plugins-rs), and with the software encoder (aom)
   adaptive bitrate is off. smon doesn't use `svtav1enc`: it buffers 16 frames by default, and
   its low-delay mode stalls (SVT-AV1 4.2).
 - **The installable viewer** needs the device to trust smon's certificate authority; see
