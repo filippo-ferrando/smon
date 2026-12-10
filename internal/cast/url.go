@@ -25,12 +25,21 @@ type urlSink struct {
 }
 
 var urlSinks = map[string]urlSink{
-	"srt": {"srtsink", "gst-plugins-bad", []string{"h264", "h265"},
-		`mpegtsmux name=mux alignment=7 ! srtsink uri="%s" wait-for-connection=false sync=false`},
-	"rtsp": {"rtspclientsink", "gst-rtsp-server", []string{"h264", "h265", "av1"},
-		`rtspclientsink name=mux location="%s"`},
-	"rtmp": {"rtmp2sink", "gst-plugins-bad", []string{"h264"},
-		`flvmux name=mux streamable=true ! rtmp2sink location="%s" sync=false`},
+	"srt": {
+		"srtsink", "gst-plugins-bad",
+		[]string{"h264", "h265"},
+		`mpegtsmux name=mux alignment=7 ! srtsink uri="%s" wait-for-connection=false sync=false`,
+	},
+	"rtsp": {
+		"rtspclientsink", "gst-rtsp-server",
+		[]string{"h264", "h265", "av1"},
+		`rtspclientsink name=mux location="%s"`,
+	},
+	"rtmp": {
+		"rtmp2sink", "gst-plugins-bad",
+		[]string{"h264"},
+		`flvmux name=mux streamable=true ! rtmp2sink location="%s" sync=false`,
+	},
 }
 
 func init() {

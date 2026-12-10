@@ -38,16 +38,14 @@ type castMsg struct {
 // encode serializes m as protobuf: protocol_version (1) and payload_type (5)
 // stay 0, which proto3-style encoders may omit, but receivers expect them.
 func (m castMsg) encode() []byte {
-	b := binary.AppendUvarint(nil, 1<<3|0)
-	b = append(b, 0) // protocol_version CASTV2_1_0
+	b := []byte{0x08, 0} // field 1 varint: protocol_version CASTV2_1_0
 	for _, f := range []struct {
 		n int
 		s string
 	}{{2, m.Source}, {3, m.Dest}, {4, m.Namespace}} {
 		b = appendString(b, f.n, f.s)
 	}
-	b = binary.AppendUvarint(b, 5<<3|0)
-	b = append(b, 0) // payload_type STRING
+	b = append(b, 0x28, 0) // field 5 varint: payload_type STRING
 	return appendString(b, 6, m.Payload)
 }
 
@@ -281,8 +279,10 @@ func castSession(cc *castConn, d *display.Display, url string) error {
 				if err := cc.send(transport, nsConnection, map[string]any{"type": "CONNECT"}); err != nil {
 					return err
 				}
-				load := map[string]any{"type": "LOAD", "requestId": 2, "autoplay": true,
-					"media": map[string]any{"contentId": url, "contentType": "application/x-mpegURL", "streamType": "LIVE"}}
+				load := map[string]any{
+					"type": "LOAD", "requestId": 2, "autoplay": true,
+					"media": map[string]any{"contentId": url, "contentType": "application/x-mpegURL", "streamType": "LIVE"},
+				}
 				if err := cc.send(transport, nsMedia, load); err != nil {
 					return err
 				}
